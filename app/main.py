@@ -51,7 +51,7 @@ def load_players():
         HAVING COUNT(*) >= 20
         ORDER BY name
     """
-    return get_connection().execute(sql).df()["name"].tolist()
+    return get_connection().cursor().execute(sql).df()["name"].tolist()
 
 
 @st.cache_data
@@ -71,7 +71,7 @@ def load_matches(player):
         WHERE winner_name = $player OR loser_name = $player
         ORDER BY tourney_date DESC
     """
-    df = get_connection().execute(sql, {"player": player}).df()
+    df = get_connection().cursor().execute(sql, {"player": player}).df()
     df["level"] = df["level"].map(LEVEL_NAMES).fillna(df["level"])
     df["year"] = df["date"].dt.year
     df["result"] = df["won"].map({True: "Win", False: "Loss"})
@@ -80,7 +80,7 @@ def load_matches(player):
 
 st.title("Tennis Point Lab")
 st.caption("Career explorer for every ATP player. Data by Jeff Sackmann / Tennis Abstract (CC BY-NC-SA 4.0).")
-last_date = get_connection().execute("SELECT MAX(tourney_date) FROM matches").fetchone()[0]
+last_date = get_connection().cursor().execute("SELECT MAX(tourney_date) FROM matches").fetchone()[0]
 st.caption(f"Match data includes tournaments starting through {last_date:%B %d, %Y}.")
 
 players = load_players()
