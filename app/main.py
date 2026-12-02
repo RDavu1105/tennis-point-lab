@@ -65,6 +65,8 @@ def load_matches(player):
 
 st.title("Tennis Point Lab")
 st.caption("Career explorer for every ATP player. Data by Jeff Sackmann / Tennis Abstract (CC BY-NC-SA 4.0).")
+last_date = get_connection().execute("SELECT MAX(tourney_date) FROM matches").fetchone()[0]
+st.caption(f"Match data includes tournaments starting through {last_date:%B %d, %Y}.")
 
 players = load_players()
 default_index = players.index("Carlos Alcaraz") if "Carlos Alcaraz" in players else 0
