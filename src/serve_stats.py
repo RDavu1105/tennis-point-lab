@@ -6,6 +6,7 @@ import duckdb
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "clean" / "tennis.duckdb"
 
 CUSHION = 500
+DEFAULT_SERVE = 0.64
 
 POINTS_SQL = """
     WITH long AS (
@@ -47,6 +48,8 @@ def _sum_points(con, surface, start, end, player=None):
 def tour_average(con, surface, end, days=365):
     start = end - timedelta(days=days)
     serve_pts, serve_won, _, _ = _sum_points(con, surface, start, end)
+    if not serve_pts:
+        return DEFAULT_SERVE
     return serve_won / serve_pts
 
 
