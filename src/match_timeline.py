@@ -1,6 +1,6 @@
 import pandas as pd
 
-from serve_stats import matchup_serve_probs
+from serve_stats import WINDOW_DAYS, matchup_serve_probs
 from win_probability import win_probability
 
 GAME_POINTS = {"0": 0, "15": 1, "30": 2, "40": 3, "AD": 4}
@@ -25,7 +25,7 @@ def load_match(con, match_id):
     return info, points
 
 
-def match_timeline(con, match_id, days=730):
+def match_timeline(con, match_id, days=WINDOW_DAYS):
     """Player 1's chance of winning the match before every point."""
     info, points = load_match(con, match_id)
     player_1, player_2 = info["player_1"], info["player_2"]

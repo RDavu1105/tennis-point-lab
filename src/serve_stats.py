@@ -5,7 +5,9 @@ import duckdb
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "clean" / "tennis.duckdb"
 
+WINDOW_DAYS = 1095
 CUSHION = 500
+OTHER_SURFACE_WEIGHT = 0.25
 DEFAULT_SERVE = 0.64
 
 POINTS_SQL = """
@@ -30,52 +32,64 @@ POINTS_SQL = """
     FROM long
     WHERE serve_pts > 0
       AND return_pts > 0
-      AND surface = $surface
       AND date >= $start
       AND date < $end
 """
 
 
-def _sum_points(con, surface, start, end, player=None):
+def _sum_points(con, start, end, surface=None, player=None):
     sql = POINTS_SQL
-    params = {"surface": surface, "start": start, "end": end}
+    params = {"start": start, "end": end}
+    if surface is not None:
+        sql += " AND surface = $surface"
+        params["surface"] = surface
     if player is not None:
         sql += " AND player = $player"
         params["player"] = player
-    return con.cursor().execute(sql, params).fetchone()
+    row = con.cursor().execute(sql, params).fetchone()
+    return [value or 0 for value in row]
 
 
-def tour_average(con, surface, end, days=365):
+def tour_averages(con, surface, end, days=WINDOW_DAYS):
+    """Tour average serve % on this surface and on all other surfaces."""
     start = end - timedelta(days=days)
-    serve_pts, serve_won, _, _ = _sum_points(con, surface, start, end)
-    if not serve_pts:
-        return DEFAULT_SERVE
-    return serve_won / serve_pts
+    s_pts, s_won, _, _ = _sum_points(con, start, end, surface=surface)
+    a_pts, a_won, _, _ = _sum_points(con, start, end)
+
+    avg_surface = s_won / s_pts if s_pts else DEFAULT_SERVE
+    other_pts = a_pts - s_pts
+    avg_other = (a_won - s_won) / other_pts if other_pts else avg_surface
+    return avg_surface, avg_other
 
 
-def player_rates(con, player, surface, end, days=365):
+def _edge(won_s, pts_s, avg_s, won_all, pts_all, avg_other):
+    """Points above average per point, blending same-surface and other-surface points."""
+    won_o = won_all - won_s
+    pts_o = pts_all - pts_s
+    surface_part = won_s - pts_s * avg_s
+    other_part = won_o - pts_o * avg_other
+    return (surface_part + OTHER_SURFACE_WEIGHT * other_part) / (pts_s + OTHER_SURFACE_WEIGHT * pts_o + CUSHION)
+
+
+def player_rates(con, player, surface, end, days=WINDOW_DAYS):
     start = end - timedelta(days=days)
-    avg_serve = tour_average(con, surface, end, days)
-    avg_return = 1 - avg_serve
+    avg_serve, avg_other = tour_averages(con, surface, end, days)
 
-    serve_pts, serve_won, return_pts, return_won = _sum_points(con, surface, start, end, player)
-    serve_pts = serve_pts or 0
-    serve_won = serve_won or 0
-    return_pts = return_pts or 0
-    return_won = return_won or 0
+    s_sp, s_sw, s_rp, s_rw = _sum_points(con, start, end, surface=surface, player=player)
+    a_sp, a_sw, a_rp, a_rw = _sum_points(con, start, end, player=player)
 
-    serve_rate = (serve_won + CUSHION * avg_serve) / (serve_pts + CUSHION)
-    return_rate = (return_won + CUSHION * avg_return) / (return_pts + CUSHION)
+    serve_edge = _edge(s_sw, s_sp, avg_serve, a_sw, a_sp, avg_other)
+    return_edge = _edge(s_rw, s_rp, 1 - avg_serve, a_rw, a_rp, 1 - avg_other)
 
     return {
-        "serve": serve_rate,
-        "return": return_rate,
-        "serve_points": int(serve_pts),
+        "serve": avg_serve + serve_edge,
+        "return": (1 - avg_serve) + return_edge,
+        "serve_points": int(s_sp),
         "avg_serve": avg_serve,
     }
 
 
-def matchup_serve_probs(con, player_a, player_b, surface, end, days=365):
+def matchup_serve_probs(con, player_a, player_b, surface, end, days=WINDOW_DAYS):
     a = player_rates(con, player_a, surface, end, days)
     b = player_rates(con, player_b, surface, end, days)
     avg_serve = a["avg_serve"]
@@ -91,7 +105,7 @@ if __name__ == "__main__":
     end = date(2026, 5, 31)
 
     for surface in ["Hard", "Clay", "Grass"]:
-        stats = player_rates(con, "Carlos Alcaraz", surface, end, days=730)
+        stats = player_rates(con, "Carlos Alcaraz", surface, end)
         print(
             f"Alcaraz on {surface}: wins {stats['serve']:.1%} on serve, "
             f"{stats['return']:.1%} on return "
@@ -99,5 +113,5 @@ if __name__ == "__main__":
             f"{stats['serve_points']} serve points)"
         )
 
-    pa, pb = matchup_serve_probs(con, "Carlos Alcaraz", "Jannik Sinner", "Hard", end, days=730)
+    pa, pb = matchup_serve_probs(con, "Carlos Alcaraz", "Jannik Sinner", "Hard", end)
     print(f"\nAlcaraz vs Sinner on hard: Alcaraz wins {pa:.1%} on serve, Sinner wins {pb:.1%} on serve")

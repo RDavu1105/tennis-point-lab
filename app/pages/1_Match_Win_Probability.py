@@ -55,7 +55,7 @@ def load_timeline(match_id):
 st.title("Match Win Probability")
 st.caption(
     "Each player's chance of winning the match before every point. "
-    "Built from a Markov model using opponent-adjusted serve and return stats from the two years before the match."
+    "Built from a Markov model using opponent-adjusted serve and return stats from the three years before the match."
 )
 
 players = load_charted_players()
