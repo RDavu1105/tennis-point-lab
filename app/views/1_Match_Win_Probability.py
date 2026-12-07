@@ -10,9 +10,6 @@ from db import get_connection
 from match_picker import pick_match
 from match_timeline import match_timeline
 
-st.set_page_config(page_title="Match Win Probability", layout="wide")
-
-
 @st.cache_data
 def load_timeline(match_id):
     return match_timeline(get_connection(), match_id)

@@ -11,8 +11,9 @@ from db import get_connection
 from decode_points import decode_point
 from match_picker import pick_match
 from match_timeline import load_match, match_timeline, parse_points
-
-st.set_page_config(page_title="Point Replay", layout="wide")
+from score_events import (
+    finished_set_from_state, point_text, score_change, score_state, scoreboard_rows, set_history, situation,
+)
 
 SERVE_WORDS = {"wide": "out wide", "body": "into the body", "T": "down the T"}
 DEPTH_WORDS = {7: "short", 8: "mid-depth", 9: "deep"}
@@ -30,8 +31,10 @@ OUTCOME_BANNERS = {
 def load_point_data(match_id):
     timeline, details = match_timeline(get_connection(), match_id)
     info, points = load_match(get_connection(), match_id)
+    points = points.set_index("pt").sort_index()
     hands = {"player_1": info["pl_1_hand"], "player_2": info["pl_2_hand"]}
-    return timeline, details, points, hands
+    final_tb_to_10 = info["final_tb"] == "A"
+    return timeline, details, points, hands, final_tb_to_10, set_history(points)
 
 
 def is_deuce_court(row):
@@ -46,6 +49,10 @@ def is_deuce_court(row):
 
 def clean(value):
     return None if value != value else value
+
+
+def last_name(name):
+    return name.split()[-1]
 
 
 def shot_text(shot, names, hands):
@@ -65,8 +72,7 @@ def shot_text(shot, names, hands):
             parts.append("down the middle")
         elif shot["direction"] in (1, 3):
             to_forehand = (shot["direction"] == 1) == (hands[receiver] != "L")
-            last_name = names[receiver].split()[-1]
-            parts.append(f"to {last_name}'s {'forehand' if to_forehand else 'backhand'} side")
+            parts.append(f"to {last_name(names[receiver])}'s {'forehand' if to_forehand else 'backhand'} side")
         if shot["depth"] in DEPTH_WORDS:
             parts.append(DEPTH_WORDS[shot["depth"]])
         if shot["approach"]:
@@ -79,17 +85,44 @@ def shot_text(shot, names, hands):
     return title, " · ".join(p for p in parts if p)
 
 
+def score_story(points, pt, row, details, history, final_tb_to_10):
+    """The scoreboard before and after this point, what's at stake, and the announcement."""
+    names = [details["player_1"], details["player_2"]]
+    best_of = details["best_of"]
+    order = list(points.index)
+    position = order.index(pt)
+    next_row = points.loc[order[position + 1]] if position + 1 < len(order) else None
+
+    before = score_state(row, best_of, final_tb_to_10)
+    after = score_state(next_row, best_of, final_tb_to_10) if next_row is not None else None
+    winner = int(row["ptwinner"]) - 1
+
+    finished_before = history[pt]
+    if after is not None:
+        finished_after = history[order[position + 1]]
+    else:
+        finished_after = finished_before + [finished_set_from_state(before, winner)]
+
+    server = before["server"]
+    return {
+        "scoreboard_before": scoreboard_rows(before, finished_before, names),
+        "scoreboard_after": scoreboard_rows(after, finished_after, names, show_current=after is not None),
+        "set_number_before": sum(before["sets"]) + 1,
+        "set_number_after": sum(after["sets"]) + 1 if after else None,
+        "label_before": situation(before, names),
+        "label_after": situation(after, names) if after else "",
+        "prepoint_line": (f"{last_name(names[server])} serving at "
+                          f"{point_text(before, server)}-{point_text(before, 1 - server)}"),
+        "event": score_change(before, after, winner, names, finished_before),
+    }
+
+
 st.title("Point Replay")
-st.caption(
-    "Watch any charted point play out shot by shot. Shot types, directions, and depths come from the "
-    "Match Charting Project. Court positions are approximate zones, and the animation's ball speed is "
-    "for viewing only, not measured."
-)
 
 player, match_id = pick_match()
 
 try:
-    timeline, details, points, raw_hands = load_point_data(match_id)
+    timeline, details, points, raw_hands, final_tb_to_10, history = load_point_data(match_id)
 except Exception:
     st.error("This match's charted data has gaps, so it can't be replayed. Try another match.")
     st.stop()
@@ -97,19 +130,21 @@ except Exception:
 is_player_1 = player == details["player_1"]
 chance = timeline["p1_chance"] if is_player_1 else 1 - timeline["p1_chance"]
 timeline = timeline.assign(chance=chance, swing=chance.shift(-1) - chance).iloc[:-1]
-points = points.set_index("pt")
 timeline = timeline[timeline["point"].isin(points.index)]
 
 timeline["label"] = (
     "Point " + timeline["point"].astype(str)
-    + " · Sets " + timeline["sets"] + " · Games " + timeline["games"]
-    + " · " + timeline["game_score"].astype(str) + " · " + timeline["server"] + " serving"
+    + " · Set " + timeline["set_number"].astype(str)
+    + " · " + timeline["games"] + " · " + timeline["game_score"].astype(str)
+    + " · " + timeline["server"].map(last_name) + " serving"
 )
 labels = timeline["label"].tolist()
 biggest = int(timeline["swing"].abs().values.argmax())
 
-st.subheader(f"{details['player_1']} vs {details['player_2']}")
-st.write(f"{details['tournament']} {details['round']} · {details['date']:%B %d, %Y} · {details['surface']}")
+st.markdown(
+    f"**{details['player_1']} vs {details['player_2']}** · {details['tournament']} {details['round']} · "
+    f"{details['date']:%B %d, %Y} · {details['surface']}"
+)
 
 point_key = f"point_{match_id}"
 if st.session_state.get(point_key) not in labels:
@@ -122,17 +157,12 @@ def move(step):
     st.session_state[point_key] = labels[new_position]
 
 
-label = st.selectbox("Point (starts on the point that swung the match the most)", labels, key=point_key)
+label = st.selectbox(
+    "Point", labels, key=point_key,
+    help="The replay starts on the point that swung the match the most.",
+)
 position = labels.index(label)
-is_first = position == 0
-is_last = position == len(labels) - 1
-
-prev_col, count_col, next_col = st.columns([1, 2, 1])
-prev_col.button("◀ Previous point", on_click=move, args=(-1,), disabled=is_first, key="prev_top")
-count_col.markdown(f"<div style='text-align: center; padding-top: 6px;'>Point {position + 1} of {len(labels)}</div>",
-                   unsafe_allow_html=True)
-next_col.button("Next point ▶", on_click=move, args=(1,), disabled=is_last, key="next_top")
-chosen = timeline.iloc[labels.index(label)]
+chosen = timeline.iloc[position]
 row = points.loc[chosen["point"]]
 
 server_is_p1 = int(row["svr"]) == 1
@@ -153,11 +183,6 @@ if not path:
 
 after = chosen["chance"] + chosen["swing"]
 winner_name = names[decoded["winner"]] if decoded["winner"] else "Unknown"
-
-col1, col2, col3 = st.columns(3)
-col1.metric("Point won by", winner_name)
-col2.metric("How it ended", decoded["outcome"].capitalize())
-col3.metric(f"{player}'s chance", f"{after:.0%}", f"{chosen['swing'] * 100:+.1f} points")
 
 rally_length = sum(1 for shot in path if not shot["fault"])
 shots_for_animation = []
@@ -187,18 +212,60 @@ last_error = path[-1]["error"]
 if decoded["outcome"] in ("forced error", "unforced error", "double fault") and last_error:
     banner += f" · {last_error.upper()}"
 
+summary = (
+    f"Animated replay of point {chosen['point']}. {names['server']} serves to {names['returner']}. "
+    f"{rally_length} shots. {decoded['outcome'].capitalize()}. {winner_name} wins the point."
+)
+
+try:
+    story = score_story(points, chosen["point"], row, details, history, final_tb_to_10)
+except (KeyError, ValueError, IndexError):
+    story = None
+
+if story is None:
+    names_list = [details["player_1"], details["player_2"]]
+    simple = [{"name": n, "sets": [], "tiebreaks": [], "games": None, "points": "", "serving": False}
+              for n in names_list]
+    story = {"scoreboard_before": simple, "scoreboard_after": simple, "set_number_before": int(chosen["set_number"]),
+             "set_number_after": int(chosen["set_number"]), "label_before": "", "label_after": "",
+             "prepoint_line": "", "event": None}
+
 render_point({
     "surface": details["surface"],
     "names": names,
     "sides": {"server": -1 if server_is_p1 else 1, "returner": 1 if server_is_p1 else -1},
-    "score": f"Set {chosen['set_number']} · Sets {chosen['sets']} · Games {chosen['games']} · {chosen['game_score']}",
     "shots": shots_for_animation,
     "outcome_banner": banner,
-    "winner_banner": f"{winner_name} wins the point · {player} now {after:.0%} to win",
+    "winner_banner": f"{winner_name} wins the point",
+    "chance_line": f"{last_name(player)} now {after:.0%} to win the match",
+    "summary": summary,
+    **story,
 })
 
-st.button("Next point ▶", on_click=move, args=(1,), disabled=is_last, key="next_bottom")
+with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", wrap=False):
+    st.button("◀ Previous", on_click=move, args=(-1,), disabled=position == 0,
+              key="prev_point", shortcut="Left", help="Previous point (left arrow key)")
+    st.markdown(f"**Point {position + 1} of {len(labels)}**")
+    st.button("Next ▶", on_click=move, args=(1,), disabled=position == len(labels) - 1,
+              key="next_point", shortcut="Right", help="Next point (right arrow key)")
 
-with st.expander("Shot by shot"):
+st.divider()
+st.markdown("**After this point**")
+if story["event"]:
+    st.markdown(f"#### {story['event']['title']}")
+    st.caption(story["event"]["subtitle"])
+col1, col2, col3 = st.columns(3)
+col1.metric("Point won by", winner_name)
+col2.metric("How it ended", decoded["outcome"].capitalize())
+col3.metric(f"{last_name(player)}'s chance to win the match", f"{after:.0%}", f"{chosen['swing'] * 100:+.1f} points")
+
+with st.expander("About this replay"):
+    st.write(
+        "Shot types, directions, and depths come from the Match Charting Project. Court positions are "
+        "approximate zones, not exact ball tracking, and the ball speed in the animation is for viewing "
+        "only. Use the Previous and Next buttons, or the left and right arrow keys, to move between points."
+    )
+
+with st.expander("Shot-by-shot description (text version of the replay)"):
     for i, shot in enumerate(shots_for_animation, start=1):
         st.write(f"{i}. **{shot['title']}**" + (f" · {shot['detail']}" if shot["detail"] else ""))

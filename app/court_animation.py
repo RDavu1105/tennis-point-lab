@@ -5,12 +5,12 @@ import streamlit.components.v1 as components
 
 TEMPLATE = r"""
 <div id="wrap" style="font-family: -apple-system, Helvetica, Arial, sans-serif; color: #eee;">
-  <canvas id="court" style="width: 100%; display: block; border-radius: 10px;"></canvas>
-  <div style="display: flex; gap: 8px; align-items: center; margin-top: 10px;">
-    <button id="play" class="btn">❚❚ Pause</button>
-    <button id="replay" class="btn">↺ Replay</button>
-    <span style="margin-left: 12px; font-size: 14px;">Speed</span>
-    <select id="speed" class="btn">
+  <canvas id="court" role="img" style="width: 100%; display: block; border-radius: 10px;"></canvas>
+  <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 8px 10px; background: #1b1f24; border-radius: 10px;">
+    <button id="play" class="btn" aria-label="Play or pause the replay">❚❚ Pause</button>
+    <button id="replay" class="btn" aria-label="Replay this point from the start">↺ Replay</button>
+    <label for="speed" style="margin-left: 12px; font-size: 14px; color: #eee;">Speed</label>
+    <select id="speed" class="btn" aria-label="Replay speed">
       <option value="0.5">0.5x</option>
       <option value="1" selected>1x</option>
       <option value="2">2x</option>
@@ -26,6 +26,7 @@ TEMPLATE = r"""
 const D = __DATA__;
 
 const canvas = document.getElementById("court");
+canvas.setAttribute("aria-label", D.summary || "Animated tennis point replay");
 const ctx = canvas.getContext("2d");
 const CANVAS_HEIGHT = __HEIGHT__;
 let W = 0, H = CANVAS_HEIGHT;
@@ -49,15 +50,29 @@ function raw(x, y, z) {
   return [x / d, (CAM.h - z) / d];
 }
 
+function compact() {
+  return W < 600;
+}
+
+function overlayHeight() {
+  return compact() ? 176 : 92;
+}
+
 function fitCamera() {
   const pts = [];
   for (const x of [-7, 7]) for (const y of [-14, 13.5]) for (const z of [0, 2.4]) pts.push(raw(x, y, z));
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const pad = 20;
-  view.scale = Math.min((W - 2 * pad) / (maxX - minX), (H - 2 * pad) / (maxY - minY));
+  const pad = 16;
+  const top = overlayHeight();
+  const widthScale = (W - 2 * pad) / (maxX - minX);
+  H = Math.min(CANVAS_HEIGHT, Math.round(top + pad + widthScale * (maxY - minY)));
+  canvas.height = H * (window.devicePixelRatio || 1);
+  canvas.style.height = H + "px";
+  ctx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+  view.scale = Math.min(widthScale, (H - top - pad) / (maxY - minY));
   view.offX = W / 2 - view.scale * (minX + maxX) / 2;
-  view.offY = H / 2 - view.scale * (minY + maxY) / 2;
+  view.offY = top + (H - top - pad) / 2 - view.scale * (minY + maxY) / 2;
 }
 
 function P(x, y, z = 0) {
@@ -106,7 +121,7 @@ function addEnding(shot, t) {
 function buildTimeline() {
   segments.length = 0;
   contactTimes.length = 0;
-  let t = 0.6;
+  let t = D.label_before ? 2.4 : 0.6;
   shots.forEach((shot, i) => {
     contactTimes.push(t);
     const speed = SPEED[key(shot)] || 26;
@@ -132,6 +147,15 @@ function buildTimeline() {
     }
   });
   endTime = t;
+}
+
+const phase = { landing: 0, score: 0, event: 0, finish: 0 };
+
+function buildPhases() {
+  phase.landing = segments.length ? segments[segments.length - 1].t0 : endTime;
+  phase.score = Math.max(endTime, phase.landing + 1.6);
+  phase.event = phase.score + 0.5;
+  phase.finish = phase.event + 3.5;
 }
 
 function segmentAt(t) {
@@ -330,7 +354,7 @@ function drawPlayer(role, t) {
   ctx.lineWidth = Math.max(1.5, 0.03 * m);
   ctx.stroke();
 
-  ctx.font = "600 13px -apple-system, Helvetica, Arial";
+  ctx.font = "600 14px -apple-system, Helvetica, Arial";
   ctx.textAlign = "center";
   ctx.fillStyle = "white";
   const label = SIDE[role] < 0 ? P(x, y, -0.6) : P(x, y, 2.15);
@@ -371,53 +395,197 @@ function roundRect(x, y, w, h, r, fill) {
   ctx.fill();
 }
 
+function fitText(text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  while (text.length > 1 && ctx.measureText(text + "…").width > maxWidth) text = text.slice(0, -1);
+  return text + "…";
+}
+
+function cellLayout(rows, x0, boxW) {
+  const right = x0 + boxW;
+  const points = right - 26;
+  const games = rows[0].games === null ? null : points - 44;
+  const setsEnd = (games === null ? points : games) - 34;
+  const sets = rows[0].sets.map((_, i) => setsEnd - (rows[0].sets.length - 1 - i) * 26);
+  return { points, games, sets };
+}
+
+function drawRows(rows, x0, y0, boxW, alpha, flashFrom, t) {
+  const rowH = 26;
+  const cols = cellLayout(rows, x0, boxW);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  rows.forEach((player, i) => {
+    const y = y0 + 26 + rowH * i + 17;
+    const glowFor = (key, index) => {
+      if (!flashFrom) return 0;
+      const before = flashFrom[i];
+      const changed = index === undefined ? before[key] !== player[key] : before[key][index] !== player[key][index];
+      if (!changed) return 0;
+      return Math.max(0, 1 - (t - phase.score) / 1.4);
+    };
+    const glow = (x, w, strength) => {
+      if (strength <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = alpha * strength;
+      roundRect(x - w / 2, y - 17, w, 23, 4, "#e8ff3a");
+      ctx.restore();
+    };
+
+    if (player.serving) {
+      ctx.beginPath();
+      ctx.arc(x0 + 16, y - 5, 4, 0, Math.PI * 2);
+      ctx.fillStyle = "#e8ff3a";
+      ctx.fill();
+    }
+    ctx.textAlign = "left";
+    ctx.fillStyle = "white";
+    ctx.font = "600 15px -apple-system, Helvetica, Arial";
+    const name = compact() ? player.name.split(" ").slice(-1)[0] : player.name;
+    const firstCol = cols.sets.length ? cols.sets[0] : (cols.games !== null ? cols.games : cols.points);
+    ctx.fillText(fitText(name, firstCol - x0 - 48), x0 + 28, y);
+
+    ctx.textAlign = "center";
+    player.sets.forEach((games, k) => {
+      glow(cols.sets[k], 22, glowFor("sets", k));
+      const other = rows[1 - i].sets[k];
+      ctx.fillStyle = games > other ? "white" : "#999";
+      ctx.font = "600 15px -apple-system, Helvetica, Arial";
+      ctx.fillText(String(games), cols.sets[k], y);
+      if (player.tiebreaks[k] !== null && player.tiebreaks[k] !== undefined) {
+        ctx.font = "600 10px -apple-system, Helvetica, Arial";
+        ctx.fillText(String(player.tiebreaks[k]), cols.sets[k] + 9, y - 9);
+      }
+    });
+    if (cols.games !== null) {
+      glow(cols.games, 30, glowFor("games"));
+      ctx.fillStyle = glowFor("games") > 0.3 ? "#111" : "white";
+      ctx.font = "700 16px -apple-system, Helvetica, Arial";
+      ctx.fillText(String(player.games), cols.games, y);
+    }
+    glow(cols.points, 38, glowFor("points"));
+    ctx.fillStyle = glowFor("points") > 0.3 ? "#111" : "#e8ff3a";
+    ctx.font = "700 16px -apple-system, Helvetica, Arial";
+    ctx.fillText(String(player.points), cols.points, y);
+  });
+  ctx.restore();
+}
+
+function sameShape(a, b) {
+  return a[0].sets.length === b[0].sets.length && (a[0].games === null) === (b[0].games === null);
+}
+
+function drawScoreboard(x0, y0, boxW, t) {
+  const before = D.scoreboard_before, after = D.scoreboard_after;
+  const showAfter = t >= phase.score;
+  const label = showAfter ? D.label_after : D.label_before;
+  const setNumber = showAfter ? D.set_number_after : D.set_number_before;
+
+  roundRect(x0, y0, boxW, 26 + 26 * 2 + 4, 8, "rgba(0,0,0,0.78)");
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#aaa";
+  ctx.font = "600 12px -apple-system, Helvetica, Arial";
+  ctx.fillText(setNumber ? `SET ${setNumber}` : "FINAL", x0 + 12, y0 + 17);
+
+  if (label) {
+    ctx.font = "700 12px -apple-system, Helvetica, Arial";
+    const text = fitText(label, boxW - 90);
+    const w = ctx.measureText(text).width + 16;
+    const pulse = 0.75 + 0.25 * Math.sin(t * 6);
+    ctx.save();
+    ctx.globalAlpha = label.includes("MATCH") || label.includes("SET POINT") || label.includes("BREAK") ? pulse : 1;
+    roundRect(x0 + boxW - w - 10, y0 + 5, w, 17, 4, label.includes("MATCH") ? "#ff5a5a" : "#e8ff3a");
+    ctx.restore();
+    ctx.fillStyle = "#111";
+    ctx.textAlign = "center";
+    ctx.fillText(text, x0 + boxW - w / 2 - 10, y0 + 18);
+  }
+
+  if (!showAfter) {
+    drawRows(before, x0, y0, boxW, 1, null, t);
+  } else if (sameShape(before, after)) {
+    const u = Math.min(1, (t - phase.score) / 0.45);
+    if (u < 1) drawRows(before, x0, y0, boxW, 1 - u, null, t);
+    drawRows(after, x0, y0, boxW, u, before, t);
+  } else {
+    const u = Math.min(1, (t - phase.score) / 0.45);
+    if (u < 1) drawRows(before, x0, y0, boxW, 1 - u, null, t);
+    drawRows(after, x0, y0, boxW, u, null, t);
+  }
+}
+
+function drawShotCard(shot, x0, y0, boxW) {
+  const lines = [shot.title, shot.detail].filter(Boolean);
+  roundRect(x0, y0, boxW, 28 + lines.length * 20, 8, "rgba(0,0,0,0.72)");
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#e8ff3a";
+  ctx.font = "600 13px -apple-system, Helvetica, Arial";
+  ctx.fillText(shot.counter, x0 + 12, y0 + 19);
+  ctx.fillStyle = "white";
+  ctx.font = "600 15px -apple-system, Helvetica, Arial";
+  ctx.fillText(fitText(lines[0], boxW - 24), x0 + 12, y0 + 40);
+  if (lines[1]) {
+    ctx.fillStyle = "#ddd";
+    ctx.font = "14px -apple-system, Helvetica, Arial";
+    ctx.fillText(fitText(lines[1], boxW - 24), x0 + 12, y0 + 60);
+  }
+}
+
+function drawBanner(title, lines, accent, yOffset = 0) {
+  const bigFont = compact() ? 20 : 28;
+  const smallFont = compact() ? 13 : 15;
+  ctx.font = `800 ${bigFont}px -apple-system, Helvetica, Arial`;
+  const head = fitText(title, W - 60);
+  let width = ctx.measureText(head).width;
+  ctx.font = `600 ${smallFont}px -apple-system, Helvetica, Arial`;
+  const split = compact() ? lines.filter(Boolean).flatMap(line => line.split(" · ")) : lines.filter(Boolean);
+  const body = split.map(line => fitText(line, W - 60));
+  body.forEach(line => { width = Math.max(width, ctx.measureText(line).width); });
+  const w = Math.min(W - 20, Math.max(width, 220) + 44);
+  const h = 50 + body.length * (smallFont + 8);
+  const y = overlayHeight() + (H - overlayHeight()) / 2 - h / 2 + yOffset;
+  roundRect(W / 2 - w / 2, y, w, h, 12, "rgba(0,0,0,0.8)");
+  ctx.fillStyle = accent;
+  ctx.fillRect(W / 2 - w / 2 + 14, y + 8, w - 28, 3);
+  ctx.textAlign = "center";
+  ctx.font = `800 ${bigFont}px -apple-system, Helvetica, Arial`;
+  ctx.fillText(head, W / 2, y + 22 + bigFont * 0.8);
+  ctx.fillStyle = "white";
+  ctx.font = `600 ${smallFont}px -apple-system, Helvetica, Arial`;
+  body.forEach((line, i) => ctx.fillText(line, W / 2, y + 50 + bigFont * 0.4 + i * (smallFont + 8)));
+}
+
+function eventAccent(title) {
+  if (title.startsWith("GAME, SET AND MATCH")) return "#ff5a5a";
+  if (title.startsWith("SET")) return "#ff9f43";
+  if (title.startsWith("BREAK")) return "#ff9f43";
+  return "#e8ff3a";
+}
+
 function drawOverlay(t) {
   let current = 0;
   contactTimes.forEach((ct, i) => { if (t >= ct) current = i; });
-  const shot = shots[current];
 
-  roundRect(14, 14, 300, 54, 8, "rgba(0,0,0,0.6)");
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#bbb";
-  ctx.font = "12px -apple-system, Helvetica, Arial";
-  ctx.fillText(D.score, 26, 34);
-  ctx.fillStyle = "white";
-  ctx.font = "600 14px -apple-system, Helvetica, Arial";
-  ctx.fillText(`${D.names.server} serving`, 26, 56);
-
-  if (t >= contactTimes[0] - 0.1) {
-    const lines = [shot.title, shot.detail].filter(Boolean);
-    const boxW = 300;
-    const x0 = W - boxW - 14;
-    roundRect(x0, 14, boxW, 30 + lines.length * 20, 8, "rgba(0,0,0,0.6)");
-    ctx.fillStyle = "#e8ff3a";
-    ctx.font = "600 12px -apple-system, Helvetica, Arial";
-    ctx.fillText(shot.counter, x0 + 12, 32);
-    ctx.fillStyle = "white";
-    ctx.font = "600 15px -apple-system, Helvetica, Arial";
-    ctx.fillText(lines[0], x0 + 12, 54);
-    if (lines[1]) {
-      ctx.fillStyle = "#ccc";
-      ctx.font = "13px -apple-system, Helvetica, Arial";
-      ctx.fillText(lines[1], x0 + 12, 74);
-    }
+  if (compact()) {
+    drawScoreboard(10, 10, W - 20, t);
+    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], 10, 92, W - 20);
+  } else {
+    drawScoreboard(14, 14, 360, t);
+    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], W - 344, 14, 330);
   }
 
-  const lastLanding = segments.length ? segments[segments.length - 1].t0 : endTime;
-  if (t >= lastLanding) {
-    const msg = D.outcome_banner;
-    const sub = D.winner_banner;
-    ctx.font = "600 15px -apple-system, Helvetica, Arial";
-    const subWidth = ctx.measureText(sub).width;
-    ctx.font = "700 26px -apple-system, Helvetica, Arial";
-    const w = Math.max(ctx.measureText(msg).width, subWidth, 260) + 40;
-    roundRect(W / 2 - w / 2, H / 2 - 48, w, 84, 10, "rgba(0,0,0,0.72)");
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#e8ff3a";
-    ctx.fillText(msg, W / 2, H / 2 - 12);
-    ctx.fillStyle = "white";
-    ctx.font = "600 15px -apple-system, Helvetica, Arial";
-    ctx.fillText(sub, W / 2, H / 2 + 18);
+  if (D.label_before && t > 0.15 && t < contactTimes[0] - 0.25) {
+    drawBanner(D.label_before, [D.prepoint_line], D.label_before.includes("MATCH") ? "#ff5a5a" : "#e8ff3a");
+  }
+  if (t >= phase.landing && t < phase.event) {
+    drawBanner(D.outcome_banner, [D.winner_banner], "#e8ff3a");
+  }
+  if (t >= phase.event && D.event) {
+    const fade = Math.min(1, (t - phase.event) / 0.3);
+    ctx.save();
+    ctx.globalAlpha = fade;
+    drawBanner(D.event.title, [D.event.subtitle, D.chance_line], eventAccent(D.event.title));
+    ctx.restore();
   }
 }
 
@@ -444,14 +612,14 @@ function frame(now) {
   last = now;
   if (playing) {
     time += dt * speed;
-    if (time > endTime + 2) { playing = false; playBtn.textContent = "▶ Play"; }
+    if (time > phase.finish) { playing = false; playBtn.textContent = "▶ Play"; }
   }
-  draw(Math.min(time, endTime + 2));
+  draw(Math.min(time, phase.finish));
   requestAnimationFrame(frame);
 }
 
 playBtn.onclick = () => {
-  if (!playing && time > endTime + 1.9) time = 0;
+  if (!playing && time >= phase.finish) time = 0;
   playing = !playing;
   playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
 };
@@ -459,6 +627,7 @@ document.getElementById("replay").onclick = () => { time = 0; playing = true; pl
 document.getElementById("speed").onchange = (e) => { speed = parseFloat(e.target.value); };
 
 buildTimeline();
+buildPhases();
 buildPlayerTracks();
 window.addEventListener("resize", resize);
 resize();
@@ -473,16 +642,16 @@ SURFACE_COLORS = {
 }
 
 
-def build_html(data, height=620):
+def build_html(data, height=470):
     surface, surround = SURFACE_COLORS.get(data.get("surface"), SURFACE_COLORS["Hard"])
     data = {**data, "surface_color": surface, "surround_color": surround}
     safe_json = json.dumps(data).replace("</", "<\\/")
     return TEMPLATE.replace("__DATA__", safe_json).replace("__HEIGHT__", str(height))
 
 
-def render_point(data, height=620):
+def render_point(data, height=470):
     html = build_html(data, height)
     if hasattr(st, "iframe"):
-        st.iframe(html, height=height + 60)
+        st.iframe(html, height="content")
     else:
         components.html(html, height=height + 60)
