@@ -546,7 +546,34 @@ function activeFault(t) {
   return null;
 }
 
+function markSpot(shot, t, color, label) {
+  const [x, y] = shot.to;
+  const m = metersToPixels(y);
+  const c = P(x, y, 0);
+  const pulse = 1 + 0.15 * Math.sin(t * 10);
+  ctx.beginPath();
+  ctx.ellipse(c[0], c[1], 0.45 * m * pulse, 0.18 * m * pulse, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.font = "800 13px -apple-system, Helvetica, Arial";
+  ctx.textAlign = "center";
+  ctx.fillStyle = color;
+  ctx.fillText(label, c[0], c[1] - 0.35 * m - 6);
+}
+
+function drawEndMark(t) {
+  const last = shots[shots.length - 1];
+  if (!last || t < last.landTime) return;
+  if (last.error) {
+    markSpot(last, t, "#ff5a5a", last.error === "net" ? "NET" : "OUT");
+  } else if (last.ending === "winner" || last.ending === "ace" || last.ending === "unreturnable") {
+    markSpot(last, t, "#3ddc84", { winner: "WINNER", ace: "ACE", unreturnable: "SERVE WINNER" }[last.ending]);
+  }
+}
+
 function drawFaultMark(t) {
+  drawEndMark(t);
   const shot = activeFault(t);
   if (!shot) return;
   const [x, y] = shot.to;
@@ -636,7 +663,7 @@ function drawOverlay(t) {
   } else {
     drawScoreboard(14, 14, 360, t);
     drawWinBar(14, 100, 360, t);
-    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], W - 344, 14, 330);
+    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], W - 394, 14, 380);
   }
 
   if (D.label_before && t > 0.15 && t < contactTimes[0] - 0.25) {

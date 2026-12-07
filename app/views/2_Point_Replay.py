@@ -17,6 +17,8 @@ from score_events import (
 
 SERVE_WORDS = {"wide": "out wide", "body": "into the body", "T": "down the T"}
 DEPTH_WORDS = {7: "short", 8: "mid-depth", 9: "deep"}
+ERROR_WORDS = {"net": "net", "deep": "long", "wide": "wide", "wide and deep": "long and wide",
+               "foot fault": "foot fault", "time violation": "time violation", "shank": "mishit", "unknown": "missed"}
 OUTCOME_BANNERS = {
     "ace": "ACE",
     "unreturnable": "UNRETURNABLE SERVE",
@@ -81,7 +83,7 @@ def shot_text(shot, names, hands):
     if shot["ending"] in ("winner", "ace", "unreturnable"):
         parts.append(shot["ending"].upper())
     elif shot["ending"] in ("forced error", "unforced error", "fault"):
-        parts.append(shot["ending"] + (f" ({shot['error']})" if shot["error"] else ""))
+        parts.append(shot["ending"] + (f" ({ERROR_WORDS.get(shot['error'], shot['error'])})" if shot["error"] else ""))
     return title, " · ".join(p for p in parts if p)
 
 
@@ -201,6 +203,7 @@ for shot in path:
         "hitter": shot["hitter"],
         "code": shot["code"],
         "error": shot["error"],
+        "ending": shot["ending"],
         "approach": shot["approach"],
         "fault": shot["fault"],
         "counter": counter,
@@ -213,7 +216,7 @@ for shot in path:
 banner = OUTCOME_BANNERS.get(decoded["outcome"], "POINT OVER")
 last_error = path[-1]["error"]
 if decoded["outcome"] in ("forced error", "unforced error", "double fault") and last_error:
-    banner += f" · {last_error.upper()}"
+    banner += f" · {ERROR_WORDS.get(last_error, last_error).upper()}"
 
 summary = (
     f"Animated replay of point {chosen['point']}. {names['server']} serves to {names['returner']}. "
