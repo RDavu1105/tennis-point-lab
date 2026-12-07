@@ -111,7 +111,27 @@ biggest = int(timeline["swing"].abs().values.argmax())
 st.subheader(f"{details['player_1']} vs {details['player_2']}")
 st.write(f"{details['tournament']} {details['round']} · {details['date']:%B %d, %Y} · {details['surface']}")
 
-label = st.selectbox("Point (starts on the point that swung the match the most)", labels, index=biggest)
+point_key = f"point_{match_id}"
+if st.session_state.get(point_key) not in labels:
+    st.session_state[point_key] = labels[biggest]
+
+
+def move(step):
+    position = labels.index(st.session_state[point_key])
+    new_position = max(0, min(len(labels) - 1, position + step))
+    st.session_state[point_key] = labels[new_position]
+
+
+label = st.selectbox("Point (starts on the point that swung the match the most)", labels, key=point_key)
+position = labels.index(label)
+is_first = position == 0
+is_last = position == len(labels) - 1
+
+prev_col, count_col, next_col = st.columns([1, 2, 1])
+prev_col.button("◀ Previous point", on_click=move, args=(-1,), disabled=is_first, key="prev_top")
+count_col.markdown(f"<div style='text-align: center; padding-top: 6px;'>Point {position + 1} of {len(labels)}</div>",
+                   unsafe_allow_html=True)
+next_col.button("Next point ▶", on_click=move, args=(1,), disabled=is_last, key="next_top")
 chosen = timeline.iloc[labels.index(label)]
 row = points.loc[chosen["point"]]
 
@@ -176,6 +196,8 @@ render_point({
     "outcome_banner": banner,
     "winner_banner": f"{winner_name} wins the point · {player} now {after:.0%} to win",
 })
+
+st.button("Next point ▶", on_click=move, args=(1,), disabled=is_last, key="next_bottom")
 
 with st.expander("Shot by shot"):
     for i, shot in enumerate(shots_for_animation, start=1):
