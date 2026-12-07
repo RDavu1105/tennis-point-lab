@@ -233,6 +233,16 @@ if story is None:
              "set_number_after": int(chosen["set_number"]), "label_before": "", "label_after": "",
              "prepoint_line": "", "event": None}
 
+big_moment = bool(story["event"]) and story["event"]["title"].startswith(("GAME ·", "BREAK", "SET"))
+if big_moment:
+    gainer = 0 if p1_after >= p1_before else 1
+    gainer_before = p1_before if gainer == 0 else 1 - p1_before
+    gainer_after = p1_after if gainer == 0 else 1 - p1_after
+    gainer_name = p1_name if gainer == 0 else p2_name
+    chance_line = f"{gainer_name}'s win chance: {gainer_before:.0%} → {gainer_after:.0%}"
+else:
+    chance_line = ""
+
 render_point({
     "surface": details["surface"],
     "names": names,
@@ -240,7 +250,7 @@ render_point({
     "shots": shots_for_animation,
     "outcome_banner": banner,
     "winner_banner": f"{winner_name} wins the point",
-    "chance_line": f"Win chance · {p1_name} {p1_after:.0%} · {p2_name} {1 - p1_after:.0%}",
+    "chance_line": chance_line,
     "win_before": [p1_before, 1 - p1_before],
     "win_after": [p1_after, 1 - p1_after],
     "server_index": 0 if server_is_p1 else 1,

@@ -42,6 +42,7 @@ def test_tiebreak_both_players_add_up_to_100_percent():
     b = win_probability(0.61, 0.66, 0, 0, 6, 6, 5, 4, a_serving=False)
     assert a + b == pytest.approx(1.0)
 
+
 def test_ten_point_tiebreak_is_not_over_at_seven():
     chance = win_probability(0.65, 0.65, 2, 2, 6, 6, 7, 5, a_serving=True, best_of=5, tiebreak_to=10)
     assert 0.5 < chance < 1.0
