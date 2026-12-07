@@ -94,6 +94,10 @@ const NET_SHOTS = new Set(["v", "z", "o", "p", "j", "k"]);
 const BACKHAND = new Set(["b", "s", "z", "p", "y", "m", "i", "k"]);
 const DROP_SHOTS = new Set(["u", "y"]);
 const PLAYER_COLORS = ["#f5f5f5", "#ff7f50"];
+const FAULT_WORDS = {
+  "net": "Into the net", "deep": "Long", "wide": "Wide", "wide and deep": "Long and wide",
+  "foot fault": "Foot fault", "time violation": "Time violation", "shank": "Mishit", "unknown": "Missed",
+};
 
 function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
 function lerp(a, b, u) { return a + (b - a) * u; }
@@ -131,6 +135,7 @@ function buildTimeline() {
     const landZ = shot.error === "net" ? 0.45 : 0;
     segments.push({ t0: t, t1: t + flight, p0: [...shot.from, z0], p1: [...shot.to, landZ], apex: APEX[key(shot)] || 1.2 });
     t += flight;
+    shot.landTime = t;
 
     const next = shots[i + 1];
     if (next && !shot.fault) {
@@ -142,8 +147,8 @@ function buildTimeline() {
     } else {
       t = addEnding(shot, t);
       if (next) {
-        segments.push({ t0: t, t1: t + 1.2, p0: [...next.from, 2.8], p1: [...next.from, 2.8], apex: 0, hidden: true });
-        t += 1.2;
+        segments.push({ t0: t, t1: t + 1.8, p0: [...next.from, 2.8], p1: [...next.from, 2.8], apex: 0, hidden: true });
+        t += 1.8;
       }
     }
   });
@@ -533,6 +538,32 @@ function drawShotCard(shot, x0, y0, boxW) {
   }
 }
 
+function activeFault(t) {
+  for (let i = 0; i < shots.length - 1; i++) {
+    const shot = shots[i];
+    if (shot.fault && t >= shot.landTime && t < contactTimes[i + 1] - 0.15) return shot;
+  }
+  return null;
+}
+
+function drawFaultMark(t) {
+  const shot = activeFault(t);
+  if (!shot) return;
+  const [x, y] = shot.to;
+  const m = metersToPixels(y);
+  const c = P(x, y, 0);
+  const pulse = 1 + 0.15 * Math.sin(t * 10);
+  ctx.beginPath();
+  ctx.ellipse(c[0], c[1], 0.45 * m * pulse, 0.18 * m * pulse, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#ff5a5a";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.font = "800 13px -apple-system, Helvetica, Arial";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ff5a5a";
+  ctx.fillText(shot.error === "net" ? "NET" : "OUT", c[0], c[1] - 0.35 * m - 6);
+}
+
 function drawWinBar(x0, y0, boxW, t) {
   const before = D.win_before[0], after = D.win_after[0];
   const u = t < phase.score ? 0 : Math.min(1, (t - phase.score) / 0.8);
@@ -611,6 +642,11 @@ function drawOverlay(t) {
   if (D.label_before && t > 0.15 && t < contactTimes[0] - 0.25) {
     drawBanner(D.label_before, [D.prepoint_line], D.label_before.includes("MATCH") ? "#ff5a5a" : "#e8ff3a");
   }
+  const fault = activeFault(t);
+  if (fault) {
+    const words = FAULT_WORDS[fault.error] || "Missed";
+    drawBanner("FAULT", [`${words} · Second serve coming`], "#ff9f43");
+  }
   if (t >= phase.landing && t < phase.event) {
     drawBanner(D.outcome_banner, [D.winner_banner], "#e8ff3a");
   }
@@ -628,6 +664,7 @@ function draw(t) {
   const ball = ballAt(t);
   const far = SIDE.server > 0 ? "server" : "returner";
   const near = far === "server" ? "returner" : "server";
+  drawFaultMark(t);
   drawPlayer(far, t);
   if (ball[1] > 0) drawBall(t);
   drawNet();
