@@ -1,0 +1,461 @@
+import json
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+TEMPLATE = r"""
+<div id="wrap" style="font-family: -apple-system, Helvetica, Arial, sans-serif; color: #eee;">
+  <canvas id="court" style="width: 100%; display: block; border-radius: 10px;"></canvas>
+  <div style="display: flex; gap: 8px; align-items: center; margin-top: 10px;">
+    <button id="play" class="btn">❚❚ Pause</button>
+    <button id="replay" class="btn">↺ Replay</button>
+    <span style="margin-left: 12px; font-size: 14px;">Speed</span>
+    <select id="speed" class="btn">
+      <option value="0.5">0.5x</option>
+      <option value="1" selected>1x</option>
+      <option value="2">2x</option>
+    </select>
+  </div>
+</div>
+<style>
+  body { margin: 0; background: transparent; }
+  .btn { background: #333; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 6px 12px; font-size: 14px; cursor: pointer; }
+  .btn:hover { background: #444; }
+</style>
+<script>
+const D = __DATA__;
+
+const canvas = document.getElementById("court");
+const ctx = canvas.getContext("2d");
+const CANVAS_HEIGHT = __HEIGHT__;
+let W = 0, H = CANVAS_HEIGHT;
+
+function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  W = canvas.clientWidth;
+  canvas.width = W * ratio;
+  canvas.height = H * ratio;
+  canvas.style.height = H + "px";
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  fitCamera();
+}
+
+// ---------- Camera: a simple broadcast-style perspective ----------
+const CAM = { y: -30, h: 11 };
+let view = { scale: 1, offX: 0, offY: 0 };
+
+function raw(x, y, z) {
+  const d = y - CAM.y;
+  return [x / d, (CAM.h - z) / d];
+}
+
+function fitCamera() {
+  const pts = [];
+  for (const x of [-7, 7]) for (const y of [-14, 13.5]) for (const z of [0, 2.4]) pts.push(raw(x, y, z));
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const pad = 20;
+  view.scale = Math.min((W - 2 * pad) / (maxX - minX), (H - 2 * pad) / (maxY - minY));
+  view.offX = W / 2 - view.scale * (minX + maxX) / 2;
+  view.offY = H / 2 - view.scale * (minY + maxY) / 2;
+}
+
+function P(x, y, z = 0) {
+  const r = raw(x, y, z);
+  return [view.offX + view.scale * r[0], view.offY + view.scale * r[1]];
+}
+
+function metersToPixels(y) {
+  return view.scale / (y - CAM.y);
+}
+
+// ---------- Timing ----------
+const SPEED = { serve: 46, f: 30, b: 30, r: 22, s: 22, v: 24, z: 24, o: 34, p: 34,
+                u: 12, y: 12, l: 14, m: 14, h: 22, i: 22, j: 28, k: 28, t: 20, q: 26 };
+const APEX = { serve: 0.25, f: 1.5, b: 1.5, r: 0.8, s: 0.8, v: 0.5, z: 0.5, o: 0.3, p: 0.3,
+               u: 1.6, y: 1.6, l: 5.5, m: 5.5, h: 0.9, i: 0.9, j: 1.0, k: 1.0, t: 1.2, q: 1.2 };
+const SLOW_MOTION = 2.0;
+const NET_SHOTS = new Set(["v", "z", "o", "p", "j", "k"]);
+const BACKHAND = new Set(["b", "s", "z", "p", "y", "m", "i", "k"]);
+
+function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
+function lerp(a, b, u) { return a + (b - a) * u; }
+function ease(u) { return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; }
+function key(shot) { return shot.code === "serve" ? "serve" : shot.code; }
+
+const shots = D.shots;
+const contactTimes = [];
+const segments = [];
+let endTime = 0;
+
+function buildTimeline() {
+  segments.length = 0;
+  contactTimes.length = 0;
+  let t = 0.6;
+  shots.forEach((shot, i) => {
+    contactTimes.push(t);
+    const speed = SPEED[key(shot)] || 26;
+    const z0 = shot.code === "serve" ? 2.8 : (NET_SHOTS.has(shot.code) ? 1.3 : 1.0);
+    const flight = Math.max(0.35, dist(shot.from, shot.to) / speed) * SLOW_MOTION;
+    const landZ = shot.error === "net" ? 0.45 : 0;
+    segments.push({ t0: t, t1: t + flight, p0: [...shot.from, z0], p1: [...shot.to, landZ], apex: APEX[key(shot)] || 1.2 });
+    t += flight;
+
+    const next = shots[i + 1];
+    if (next) {
+      const z1 = NET_SHOTS.has(next.code) ? 1.3 : 1.0;
+      const after = Math.max(0.25, dist(shot.to, next.from) / (speed * 0.55)) * SLOW_MOTION;
+      segments.push({ t0: t, t1: t + after, p0: [...shot.to, 0], p1: [...next.from, z1], apex: 0.7 });
+      t += after;
+    } else if (shot.error === "net") {
+      const dir = Math.sign(shot.to[1] - shot.from[1]) || 1;
+      segments.push({ t0: t, t1: t + 0.4, p0: [...shot.to, landZ], p1: [shot.to[0], -dir * 0.4, 0], apex: 0.1 });
+      t += 0.4;
+    } else {
+      const dx = shot.to[0] - shot.from[0], dy = shot.to[1] - shot.from[1];
+      const len = Math.hypot(dx, dy) || 1;
+      const carry = shot.error ? 2.5 : 6;
+      const end = [shot.to[0] + dx / len * carry, shot.to[1] + dy / len * carry];
+      segments.push({ t0: t, t1: t + 0.7, p0: [...shot.to, 0], p1: [...end, 0.3], apex: 0.9 });
+      t += 0.7;
+    }
+  });
+  endTime = t;
+}
+
+function ballAt(t) {
+  for (const s of segments) {
+    if (t <= s.t1) {
+      const u = Math.max(0, Math.min(1, (t - s.t0) / (s.t1 - s.t0)));
+      return [lerp(s.p0[0], s.p1[0], u), lerp(s.p0[1], s.p1[1], u),
+              lerp(s.p0[2], s.p1[2], u) + s.apex * 4 * u * (1 - u)];
+    }
+  }
+  const last = segments[segments.length - 1];
+  return last ? last.p1 : [0, 0, 0];
+}
+
+// ---------- Players ----------
+const SIDE = D.sides;
+function rightSign(role) { return -SIDE[role]; }
+function racketSide(role, shot) {
+  return BACKHAND.has(shot.code) ? -rightSign(role) : rightSign(role);
+}
+function feetFor(role, shot) {
+  const reach = shot.code === "serve" ? 0 : 0.6;
+  return [shot.from[0] - racketSide(role, shot) * reach, shot.from[1] - SIDE[role] * 0.3];
+}
+
+const tracks = { server: [], returner: [] };
+
+function buildPlayerTracks() {
+  tracks.server = [{ t: 0, p: [shots[0].from[0], shots[0].from[1]] }];
+  const first = shots[1] ? shots[1].from : shots[0].to;
+  tracks.returner = [{ t: 0, p: [first[0] * 0.9, SIDE.returner * 12.3] }];
+
+  shots.forEach((shot, i) => {
+    const hitter = shot.hitter;
+    const receiver = hitter === "server" ? "returner" : "server";
+    const t = contactTimes[i];
+    if (i > 0) tracks[hitter].push({ t, p: feetFor(hitter, shot) });
+    tracks[hitter].push({ t: t + 0.15, p: tracks[hitter][tracks[hitter].length - 1].p });
+
+    const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
+    const atNet = NET_SHOTS.has(shot.code) || shot.approach;
+    const recoverY = SIDE[hitter] * (atNet ? 4.5 : 12.4);
+    tracks[hitter].push({ t: nextTime, p: [shot.from[0] * 0.35, recoverY] });
+
+    if (shots[i + 1]) {
+      tracks[receiver].push({ t: contactTimes[i + 1], p: feetFor(receiver, shots[i + 1]) });
+    } else {
+      const last = tracks[receiver][tracks[receiver].length - 1].p;
+      tracks[receiver].push({ t: endTime, p: [lerp(last[0], shot.to[0], 0.6), last[1]] });
+    }
+  });
+  for (const role of ["server", "returner"]) tracks[role].sort((a, b) => a.t - b.t);
+}
+
+function playerAt(role, t) {
+  const k = tracks[role];
+  if (t <= k[0].t) return k[0].p;
+  for (let i = 1; i < k.length; i++) {
+    if (t <= k[i].t) {
+      const span = k[i].t - k[i - 1].t;
+      const u = span > 0 ? ease((t - k[i - 1].t) / span) : 1;
+      return [lerp(k[i - 1].p[0], k[i].p[0], u), lerp(k[i - 1].p[1], k[i].p[1], u)];
+    }
+  }
+  return k[k.length - 1].p;
+}
+
+function swingFor(role, t) {
+  let best = null;
+  shots.forEach((shot, i) => {
+    if (shot.hitter !== role) return;
+    const phase = (t - contactTimes[i]) / 0.3;
+    if (phase >= -1.2 && phase <= 1.2) best = { shot, phase: Math.max(-1, Math.min(1, phase)) };
+  });
+  return best;
+}
+
+// ---------- Drawing ----------
+function poly(points, fill, stroke, width = 2) {
+  ctx.beginPath();
+  points.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.stroke(); }
+}
+
+function line(a, b, color = "white", width = 2) {
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+function drawCourt() {
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#1b1f24");
+  grad.addColorStop(1, "#2a2f36");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  poly([P(-9, -15), P(9, -15), P(9, 15), P(-9, 15)], D.surround_color);
+  poly([P(-5.485, -11.885), P(5.485, -11.885), P(5.485, 11.885), P(-5.485, 11.885)], D.surface_color);
+
+  const L = 11.885, S = 4.115, Dd = 5.485, SV = 6.4;
+  const w = 2;
+  line(P(-Dd, -L), P(Dd, -L), "white", w); line(P(-Dd, L), P(Dd, L), "white", w);
+  line(P(-Dd, -L), P(-Dd, L), "white", w); line(P(Dd, -L), P(Dd, L), "white", w);
+  line(P(-S, -L), P(-S, L), "white", w); line(P(S, -L), P(S, L), "white", w);
+  line(P(-S, -SV), P(S, -SV), "white", w); line(P(-S, SV), P(S, SV), "white", w);
+  line(P(0, -SV), P(0, SV), "white", w);
+  line(P(0, -L), P(0, -L + 0.25), "white", w); line(P(0, L), P(0, L - 0.25), "white", w);
+}
+
+function drawNet() {
+  const h = 0.914, post = 6.4;
+  poly([P(-post, 0, 0), P(post, 0, 0), P(post, 0, h + 0.07), P(0, 0, h), P(-post, 0, h + 0.07)], "rgba(20,20,20,0.55)");
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.lineWidth = 1;
+  for (let x = -post; x <= post; x += 0.4) line(P(x, 0, 0), P(x, 0, h), "rgba(255,255,255,0.12)", 1);
+  ctx.restore();
+  line(P(-post, 0, h + 0.07), P(0, 0, h), "white", 3);
+  line(P(0, 0, h), P(post, 0, h + 0.07), "white", 3);
+  line(P(-post, 0, 0), P(-post, 0, 1.07), "#ccc", 3);
+  line(P(post, 0, 0), P(post, 0, 1.07), "#ccc", 3);
+}
+
+function drawPlayer(role, t) {
+  const [x, y] = playerAt(role, t);
+  const m = metersToPixels(y);
+  const shirt = role === "server" ? "#f5f5f5" : "#ff7f50";
+  const shorts = role === "server" ? "#1f3b73" : "#2b2b2b";
+  const right = rightSign(role);
+
+  ctx.beginPath();
+  const foot = P(x, y, 0);
+  ctx.ellipse(foot[0], foot[1], 0.45 * m, 0.16 * m, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.fill();
+
+  const running = Math.sin(t * 14) * 0.12;
+  line(P(x - 0.12, y, 0.9), P(x - 0.15 + running, y, 0), "#e8c9a8", 0.13 * m);
+  line(P(x + 0.12, y, 0.9), P(x + 0.15 - running, y, 0), "#e8c9a8", 0.13 * m);
+  poly([P(x - 0.2, y, 0.95), P(x + 0.2, y, 0.95), P(x + 0.2, y, 0.7), P(x - 0.2, y, 0.7)], shorts);
+  poly([P(x - 0.24, y, 1.48), P(x + 0.24, y, 1.48), P(x + 0.2, y, 0.92), P(x - 0.2, y, 0.92)], shirt);
+  const head = P(x, y, 1.66);
+  ctx.beginPath();
+  ctx.arc(head[0], head[1], 0.13 * m, 0, Math.PI * 2);
+  ctx.fillStyle = "#e8c9a8";
+  ctx.fill();
+
+  const swing = swingFor(role, t);
+  let side = right, tipX, tipY, tipZ, shoulderX;
+  if (swing && swing.shot.code === "serve") {
+    shoulderX = x + right * 0.22;
+    const ph = swing.phase;
+    tipX = shoulderX + right * 0.1;
+    tipY = y;
+    tipZ = ph <= 0 ? lerp(1.2, 2.7, ph + 1) : lerp(2.7, 0.8, ph);
+  } else {
+    if (swing) side = racketSide(role, swing.shot);
+    shoulderX = x + side * 0.22;
+    const forward = -SIDE[role];
+    const small = swing && NET_SHOTS.has(swing.shot.code);
+    const ph = swing ? swing.phase : -0.2;
+    const angle = (small ? lerp(-25, 25, (ph + 1) / 2) : lerp(-70, 80, (ph + 1) / 2)) * Math.PI / 180;
+    const reach = 0.75;
+    tipX = shoulderX + side * reach * Math.cos(angle);
+    tipY = y + forward * reach * Math.sin(angle);
+    tipZ = lerp(0.9, 1.5, (ph + 1) / 2);
+  }
+  const shoulder = P(shoulderX, y, 1.4);
+  const hand = P(lerp(shoulderX, tipX, 0.45), lerp(y, tipY, 0.45), lerp(1.4, tipZ, 0.45));
+  const tip = P(tipX, tipY, tipZ);
+  line(shoulder, hand, "#e8c9a8", 0.09 * m);
+  line(hand, tip, "#222", 0.05 * m);
+  ctx.beginPath();
+  ctx.ellipse(tip[0], tip[1], 0.14 * m, 0.1 * m, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#222";
+  ctx.lineWidth = Math.max(1.5, 0.03 * m);
+  ctx.stroke();
+
+  ctx.font = "600 13px -apple-system, Helvetica, Arial";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "white";
+  const label = SIDE[role] < 0 ? P(x, y, -0.6) : P(x, y, 2.15);
+  ctx.fillText(D.names[role], label[0], label[1]);
+}
+
+function drawBall(t) {
+  if (t < contactTimes[0] - 0.3) return;
+  const [x, y, z] = ballAt(t);
+  const m = metersToPixels(y);
+  const shadow = P(x, y, 0);
+  ctx.beginPath();
+  ctx.ellipse(shadow[0], shadow[1], 0.12 * m, 0.05 * m, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,0.4)";
+  ctx.fill();
+  const b = P(x, y, z);
+  ctx.beginPath();
+  ctx.arc(b[0], b[1], Math.max(3, 0.1 * m), 0, Math.PI * 2);
+  ctx.fillStyle = "#e8ff3a";
+  ctx.fill();
+  ctx.strokeStyle = "#7a8a10";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  return y;
+}
+
+function roundRect(x, y, w, h, r, fill) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function drawOverlay(t) {
+  let current = 0;
+  contactTimes.forEach((ct, i) => { if (t >= ct) current = i; });
+  const shot = shots[current];
+
+  roundRect(14, 14, 300, 54, 8, "rgba(0,0,0,0.6)");
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#bbb";
+  ctx.font = "12px -apple-system, Helvetica, Arial";
+  ctx.fillText(D.score, 26, 34);
+  ctx.fillStyle = "white";
+  ctx.font = "600 14px -apple-system, Helvetica, Arial";
+  ctx.fillText(`${D.names.server} serving · ${D.serve_label}`, 26, 56);
+
+  if (t >= contactTimes[0] - 0.1) {
+    const lines = [shot.title, shot.detail].filter(Boolean);
+    const boxW = 300;
+    const x0 = W - boxW - 14;
+    roundRect(x0, 14, boxW, 30 + lines.length * 20, 8, "rgba(0,0,0,0.6)");
+    ctx.fillStyle = "#e8ff3a";
+    ctx.font = "600 12px -apple-system, Helvetica, Arial";
+    ctx.fillText(`SHOT ${current + 1} OF ${shots.length}`, x0 + 12, 32);
+    ctx.fillStyle = "white";
+    ctx.font = "600 15px -apple-system, Helvetica, Arial";
+    ctx.fillText(lines[0], x0 + 12, 54);
+    if (lines[1]) {
+      ctx.fillStyle = "#ccc";
+      ctx.font = "13px -apple-system, Helvetica, Arial";
+      ctx.fillText(lines[1], x0 + 12, 74);
+    }
+  }
+
+  const lastLanding = segments.length ? segments[segments.length - 1].t0 : endTime;
+  if (t >= lastLanding) {
+    const msg = D.outcome_banner;
+    const sub = D.winner_banner;
+    ctx.font = "600 15px -apple-system, Helvetica, Arial";
+    const subWidth = ctx.measureText(sub).width;
+    ctx.font = "700 26px -apple-system, Helvetica, Arial";
+    const w = Math.max(ctx.measureText(msg).width, subWidth, 260) + 40;
+    roundRect(W / 2 - w / 2, H / 2 - 48, w, 84, 10, "rgba(0,0,0,0.72)");
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#e8ff3a";
+    ctx.fillText(msg, W / 2, H / 2 - 12);
+    ctx.fillStyle = "white";
+    ctx.font = "600 15px -apple-system, Helvetica, Arial";
+    ctx.fillText(sub, W / 2, H / 2 + 18);
+  }
+}
+
+function draw(t) {
+  drawCourt();
+  const ball = ballAt(t);
+  const far = SIDE.server > 0 ? "server" : "returner";
+  const near = far === "server" ? "returner" : "server";
+  drawPlayer(far, t);
+  if (ball[1] > 0) drawBall(t);
+  drawNet();
+  if (ball[1] <= 0) drawBall(t);
+  drawPlayer(near, t);
+  drawOverlay(t);
+}
+
+// ---------- Playback ----------
+let time = 0, playing = true, speed = 1, last = null;
+const playBtn = document.getElementById("play");
+
+function frame(now) {
+  if (last === null) last = now;
+  const dt = (now - last) / 1000;
+  last = now;
+  if (playing) {
+    time += dt * speed;
+    if (time > endTime + 2) { playing = false; playBtn.textContent = "▶ Play"; }
+  }
+  draw(Math.min(time, endTime + 2));
+  requestAnimationFrame(frame);
+}
+
+playBtn.onclick = () => {
+  if (!playing && time > endTime + 1.9) time = 0;
+  playing = !playing;
+  playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
+};
+document.getElementById("replay").onclick = () => { time = 0; playing = true; playBtn.textContent = "❚❚ Pause"; };
+document.getElementById("speed").onchange = (e) => { speed = parseFloat(e.target.value); };
+
+buildTimeline();
+buildPlayerTracks();
+window.addEventListener("resize", resize);
+resize();
+requestAnimationFrame(frame);
+</script>
+"""
+
+SURFACE_COLORS = {
+    "Hard": ("#3A6EA5", "#4F8A5B"),
+    "Clay": ("#C0683F", "#A9572F"),
+    "Grass": ("#5C8F3A", "#4C7A30"),
+}
+
+
+def build_html(data, height=620):
+    surface, surround = SURFACE_COLORS.get(data.get("surface"), SURFACE_COLORS["Hard"])
+    data = {**data, "surface_color": surface, "surround_color": surround}
+    safe_json = json.dumps(data).replace("</", "<\\/")
+    return TEMPLATE.replace("__DATA__", safe_json).replace("__HEIGHT__", str(height))
+
+
+def render_point(data, height=620):
+    html = build_html(data, height)
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=height + 60)
+    else:
+        components.html(html, height=height + 60)

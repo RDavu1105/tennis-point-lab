@@ -1,0 +1,96 @@
+HALF_LENGTH = 11.885
+HALF_WIDTH = 4.115
+SERVICE_LINE = 6.40
+
+NET_SHOTS = {"v", "z", "o", "p", "j", "k"}
+MID_COURT_SHOTS = {"h", "i"}
+DROP_SHOTS = {"u", "y"}
+LOBS = {"l", "m"}
+
+SERVE_X = {"wide": 3.4, "body": 2.0, "T": 0.4, "unknown": 2.0}
+RETURN_DEPTH_Y = {7: 4.5, 8: 7.5, 9: 10.3, 0: 9.0}
+
+
+def side_of(hitter, server_at_bottom):
+    """-1 if this player is at the bottom of the court, +1 if at the top."""
+    server_side = -1 if server_at_bottom else 1
+    return server_side if hitter == "server" else -server_side
+
+
+def serve_positions(serve, server_side, deuce_court):
+    """Where the server stands and where the serve lands."""
+    returner_side = -server_side
+    server_right = -server_side
+    returner_right = -returner_side
+
+    stand_x = (0.8 if deuce_court else -0.8) * server_right
+    start = (stand_x, server_side * 12.3)
+
+    box_sign = returner_right if deuce_court else -returner_right
+    x = SERVE_X.get(serve["direction"], 2.0) * box_sign
+    y = returner_side * 5.6
+
+    if serve["error"] == "net":
+        y = 0.0
+    elif serve["error"] in ("deep", "wide and deep"):
+        y = returner_side * (SERVICE_LINE + 0.8)
+    if serve["error"] in ("wide", "wide and deep"):
+        x = (HALF_WIDTH + 0.6) * (1 if x >= 0 else -1)
+    return start, (x, y)
+
+
+def rally_target(shot, receiver_side, is_return):
+    """Where a rally shot lands on the other player's side."""
+    receiver_right = -receiver_side
+    x_by_direction = {1: 2.9 * receiver_right, 2: 0.0, 3: -2.9 * receiver_right}
+    x = x_by_direction.get(shot["direction"], 0.0)
+
+    if shot["code"] in DROP_SHOTS:
+        depth = 2.8
+    elif shot["code"] in LOBS:
+        depth = 10.8
+    elif is_return and shot["depth"] in RETURN_DEPTH_Y:
+        depth = RETURN_DEPTH_Y[shot["depth"]]
+    else:
+        depth = 9.3
+    y = receiver_side * depth
+
+    if shot["error"] == "net":
+        y = 0.0
+    elif shot["error"] in ("deep", "wide and deep"):
+        y = receiver_side * (HALF_LENGTH + 0.9)
+    if shot["error"] in ("wide", "wide and deep"):
+        x = (HALF_WIDTH + 0.7) * (1 if x >= 0 else -1)
+    return x, y
+
+
+def contact_y(shot, hitter_side):
+    if shot["code"] in NET_SHOTS:
+        return hitter_side * 3.5
+    if shot["code"] in MID_COURT_SHOTS:
+        return hitter_side * 7.0
+    return hitter_side * 11.8
+
+
+def point_path(decoded, server_at_bottom, deuce_court):
+    """List of shots with where each was hit from and where it landed."""
+    if not decoded["shots"]:
+        serves = decoded.get("faults", [])
+        if not serves:
+            return []
+        shots = serves[-1:]
+    else:
+        shots = decoded["shots"]
+
+    path = []
+    server_side = side_of("server", server_at_bottom)
+    start, landing = serve_positions(shots[0], server_side, deuce_court)
+    path.append({**shots[0], "from": start, "to": landing})
+
+    for i, shot in enumerate(shots[1:], start=1):
+        hitter_side = side_of(shot["hitter"], server_at_bottom)
+        previous_landing = path[-1]["to"]
+        hit_from = (previous_landing[0], contact_y(shot, hitter_side))
+        landing = rally_target(shot, -hitter_side, is_return=(i == 1))
+        path.append({**shot, "from": hit_from, "to": landing})
+    return path
