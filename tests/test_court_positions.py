@@ -63,3 +63,30 @@ def test_shot_before_an_overhead_is_marked_lofted():
     path = point_path(decode_point("6f2r2o1*"), server_at_bottom=True, deuce_court=True)
     assert path[2]["lofted"] is True
     assert path[2]["volleyed"] is True
+
+
+def test_ball_lands_short_in_front_of_a_player_hitting_at_the_net():
+    path = point_path(decode_point("6f2r2r-3b2*"), server_at_bottom=True, deuce_court=True)
+    slice_shot, net_shot = path[2], path[3]
+    assert slice_shot["short_landing"] is True
+    assert abs(slice_shot["to"][1]) < abs(net_shot["from"][1]) < 4
+
+
+def test_volley_off_a_close_shot_is_low_and_overheads_off_lobs_are_hit_deep():
+    path = point_path(decode_point("6f2b-3z1*"), server_at_bottom=True, deuce_court=True)
+    assert path[3]["low"] is True
+    smash = point_path(decode_point("6l2o1*"), server_at_bottom=True, deuce_court=True)[2]
+    assert 8 < abs(smash["from"][1]) < 10
+
+
+def test_players_keep_moving_forward_through_a_net_exchange():
+    path = point_path(decode_point("4w", "5b39b2f+1r2o1r2r-3b-3z1*"), server_at_bottom=False, deuce_court=True)
+    overhead, chop, volley = path[6], path[8], path[10]
+    assert abs(overhead["from"][1]) > abs(chop["from"][1]) > abs(volley["from"][1])
+    assert chop["in_air"] and path[7]["volleyed"]
+    assert path[8]["short_landing"]
+
+
+def test_serve_and_volley_first_volley_is_near_the_service_line():
+    path = point_path(decode_point("4+b27v1*"), server_at_bottom=True, deuce_court=True)
+    assert 5 <= abs(path[2]["from"][1]) <= 6

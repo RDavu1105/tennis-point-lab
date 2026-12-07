@@ -98,8 +98,17 @@ function contactHeight(shot) {
   if (shot.code === "serve") return 2.8;
   if (shot.code === "o" || shot.code === "p") return 2.7;
   if (shot.code === "h" || shot.code === "i") return 0.4;
+  if (shot.low) return 0.35;
+  if (shot.in_air && "fbrs".includes(shot.code)) return 0.9;
   if (NET_SHOTS.has(shot.code)) return 1.3;
   return 1.0;
+}
+function clearNet(from, to, z0, z1, apex, intoNet) {
+  if (intoNet || Math.sign(from[1]) === Math.sign(to[1]) || to[1] === 0) return apex;
+  const u = (0 - from[1]) / (to[1] - from[1]);
+  const base = lerp(z0, z1, u);
+  const needed = (1.15 - base) / (4 * u * (1 - u));
+  return Math.max(apex, needed);
 }
 function isShort(shot) { return shot.short || DROP_SHOTS.has(shot.code); }
 const FAULT_WORDS = {
@@ -144,7 +153,9 @@ function buildTimeline() {
     const landZ = shot.volleyed && next ? contactHeight(next) : (shot.error === "net" ? 0.45 : 0);
     let apex = APEX[key(shot)] || 1.2;
     if (shot.lofted) apex = 3.6;
+    else if (shot.low) apex = 0.35;
     else if (shot.volleyed) apex = Math.min(apex, 0.8);
+    apex = clearNet(shot.from, shot.to, z0, landZ, apex, shot.error === "net");
     segments.push({ t0: t, t1: t + flight, p0: [...shot.from, z0], p1: [...shot.to, landZ], apex });
     t += flight;
     shot.landTime = t;
@@ -197,8 +208,10 @@ function racketSide(role, shot) {
   return BACKHAND.has(shot.code) ? -rightSign(role) : rightSign(role);
 }
 function feetFor(role, shot) {
-  const reach = shot.code === "serve" ? 0 : 0.6;
-  return [shot.from[0] - racketSide(role, shot) * reach, shot.from[1] - SIDE[role] * 0.3];
+  if (shot.code === "serve") return [shot.from[0], shot.from[1] - SIDE[role] * 0.3];
+  const reach = shot.low ? 0.35 : 0.6;
+  const behind = shot.low ? 0.5 : 0.3;
+  return [shot.from[0] - racketSide(role, shot) * reach, shot.from[1] - SIDE[role] * behind];
 }
 
 const tracks = { server: [], returner: [] };
@@ -233,9 +246,16 @@ function buildPlayerTracks() {
 
     const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
     const contactDepth = Math.abs(shot.from[1]);
-    const atNet = shot.approach || contactDepth < 7;
-    const recoverY = SIDE[hitter] * (atNet ? Math.max(3.5, Math.min(contactDepth, 6)) : 12.4);
-    tracks[hitter].push({ t: nextTime, p: [shot.from[0] * 0.35, recoverY] });
+    const nextOwn = shots.slice(i + 1).find(s => s.hitter === hitter && !s.fault);
+    if (nextOwn) {
+      const target = feetFor(hitter, nextOwn);
+      const here = feetFor(hitter, shot);
+      tracks[hitter].push({ t: nextTime, p: [lerp(here[0], 0, 0.4), lerp(here[1], target[1], 0.6)] });
+    } else {
+      const atNet = shot.approach || contactDepth < 7;
+      const recoverY = SIDE[hitter] * (atNet ? Math.max(3.5, Math.min(contactDepth, 6)) : 12.4);
+      tracks[hitter].push({ t: nextTime, p: [shot.from[0] * 0.35, recoverY] });
+    }
 
     if (shots[i + 1]) {
       tracks[receiver].push({ t: contactTimes[i + 1], p: feetFor(receiver, shots[i + 1]) });
@@ -328,6 +348,9 @@ function swingProfile(shot) {
   if (code === "serve") return { overhead: true, zFrom: 1.2, zTo: 2.75, zEnd: 0.8, lift: 0.18, crouch: 0 };
   if (code === "o" || code === "p") return { overhead: true, zFrom: 1.7, zTo: 2.9, zEnd: 1.0, lift: 0.45, crouch: 0 };
   if ((code === "v" || code === "z") && shot.short) return { angleFrom: -15, angleTo: 10, zFrom: 1.1, zTo: 1.05, crouch: 0.2, lift: 0 };
+  if (shot.low) return { angleFrom: -20, angleTo: 30, zFrom: 0.3, zTo: 0.55, crouch: 0.45, lift: 0 };
+  if (shot.in_air && (code === "r" || code === "s")) return { angleFrom: -10, angleTo: 30, zFrom: 1.2, zTo: 0.7, crouch: 0.3, lift: 0 };
+  if (shot.in_air && (code === "f" || code === "b")) return { angleFrom: -30, angleTo: 30, zFrom: 1.0, zTo: 1.1, crouch: 0.15, lift: 0 };
   if (code === "v" || code === "z") return { angleFrom: -25, angleTo: 25, zFrom: 1.15, zTo: 1.25, crouch: 0.15, lift: 0 };
   if (code === "h" || code === "i") return { angleFrom: -30, angleTo: 40, zFrom: 0.35, zTo: 0.65, crouch: 0.38, lift: 0 };
   if (code === "j" || code === "k") return { angleFrom: -70, angleTo: 80, zFrom: 1.3, zTo: 1.75, crouch: 0, lift: 0 };

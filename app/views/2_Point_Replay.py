@@ -49,6 +49,24 @@ def is_deuce_court(row):
     return (server_pts + returner_pts) % 2 == 0
 
 
+def player_1_at_bottom(row, finished_sets):
+    """Players change ends after every odd game, and every 6 points in a tiebreak.
+
+    Player 1 starts at the bottom. After an odd number of total games the players have
+    swapped once more, so we count how many changes of ends have happened so far.
+    """
+    games = sum(s["games"][0] + s["games"][1] for s in finished_sets) + int(row["gm1"]) + int(row["gm2"])
+    changes = (games + 1) // 2
+    tiebreak_set = str(row["tbset"]).strip().lower() in ("true", "1")
+    if int(row["gm1"]) == 6 and int(row["gm2"]) == 6 and tiebreak_set:
+        try:
+            server_pts, returner_pts = parse_points(row["pts"], True)
+            changes += (server_pts + returner_pts) // 6
+        except (ValueError, KeyError):
+            pass
+    return changes % 2 == 0
+
+
 def clean(value):
     return None if value != value else value
 
@@ -68,9 +86,17 @@ def shot_text(shot, names, hands):
         if shot["approach"]:
             parts.append("serve and volley")
     else:
-        name = f"lofted {shot['shot']}" if shot.get("lofted") else shot["shot"]
+        name = shot["shot"]
+        in_air_groundstroke = shot.get("in_air") and shot["code"] in ("f", "b", "r", "s")
+        if in_air_groundstroke and shot["code"] in ("r", "s"):
+            hand = "forehand" if shot["code"] == "r" else "backhand"
+            name = f"{hand} chop {'drop ' if shot.get('short_landing') else ''}volley"
+        elif in_air_groundstroke:
+            name = f"{name} volley"
         title = f"{hitter} · {name.capitalize()}"
         parts = []
+        if shot.get("lofted"):
+            parts.append("high defensive moonball")
         if shot["direction"] == 2:
             parts.append("down the middle")
         elif shot["direction"] in (1, 3):
@@ -78,9 +104,13 @@ def shot_text(shot, names, hands):
             parts.append(f"to {last_name(names[receiver])}'s {'forehand' if to_forehand else 'backhand'} side")
         if shot["depth"] in DEPTH_WORDS:
             parts.append(DEPTH_WORDS[shot["depth"]])
+        elif shot.get("short_landing"):
+            parts.append("short")
+        if shot.get("low") and shot.get("in_air"):
+            parts.append("low, right by the feet")
         if shot["approach"]:
             parts.append("approach shot")
-        if shot.get("position") == "net" and shot["code"] not in ("v", "z", "o", "p", "h", "i", "j", "k"):
+        if shot.get("position") == "net" and not shot.get("in_air") and shot["code"] not in ("h", "i"):
             parts.append("at the net")
         if shot.get("position") == "baseline" and shot["code"] in ("o", "p", "v", "z"):
             parts.append("from the baseline")
@@ -184,7 +214,8 @@ hands = {
     "returner": raw_hands["player_2"] if server_is_p1 else raw_hands["player_1"],
 }
 decoded = decode_point(clean(row["first_serve"]), clean(row["second_serve"]))
-path = point_path(decoded, server_at_bottom=server_is_p1, deuce_court=is_deuce_court(row))
+server_at_bottom = server_is_p1 if player_1_at_bottom(row, history[chosen["point"]]) else not server_is_p1
+path = point_path(decoded, server_at_bottom=server_at_bottom, deuce_court=is_deuce_court(row))
 
 if not path:
     st.warning("This point wasn't fully charted, so there's nothing to replay.")
@@ -212,10 +243,12 @@ for shot in path:
         "error": shot["error"],
         "ending": shot["ending"],
         "approach": shot["approach"],
-        "short": shot["code"] in ("u", "y") or shot.get("stop_volley", False),
+        "short": shot["code"] in ("u", "y") or shot.get("stop_volley", False) or shot.get("short_landing", False),
+        "low": shot.get("low", False),
         "position": shot.get("position"),
         "volleyed": shot.get("volleyed", False),
         "lofted": shot.get("lofted", False),
+        "in_air": shot.get("in_air", False),
         "fault": shot["fault"],
         "counter": counter,
         "from": list(shot["from"]),
@@ -278,7 +311,7 @@ else:
 render_point({
     "surface": details["surface"],
     "names": names,
-    "sides": {"server": -1 if server_is_p1 else 1, "returner": 1 if server_is_p1 else -1},
+    "sides": {"server": -1 if server_at_bottom else 1, "returner": 1 if server_at_bottom else -1},
     "shots": shots_for_animation,
     "outcome_banner": banner,
     "winner_banner": (f"{point_line} · " if point_line else "") + f"{last_name(winner_name)} wins the point",
