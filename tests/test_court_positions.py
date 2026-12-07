@@ -23,3 +23,10 @@ def test_shots_alternate_sides():
 def test_ball_in_net_ends_at_the_net():
     path = point_path(decode_point("6f2n@"), server_at_bottom=True, deuce_court=True)
     assert path[-1]["to"][1] == 0.0
+
+
+def test_player_runs_up_to_a_drop_shot():
+    path = point_path(decode_point("6f2u3b2*"), server_at_bottom=True, deuce_court=True)
+    drop, reply = path[2], path[3]
+    assert abs(drop["to"][1]) < 4
+    assert abs(reply["from"][1]) < 5

@@ -77,6 +77,7 @@ const APEX = { serve: 0.25, f: 1.5, b: 1.5, r: 0.8, s: 0.8, v: 0.5, z: 0.5, o: 0
 const SLOW_MOTION = 2.0;
 const NET_SHOTS = new Set(["v", "z", "o", "p", "j", "k"]);
 const BACKHAND = new Set(["b", "s", "z", "p", "y", "m", "i", "k"]);
+const DROP_SHOTS = new Set(["u", "y"]);
 
 function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
 function lerp(a, b, u) { return a + (b - a) * u; }
@@ -105,7 +106,8 @@ function buildTimeline() {
     if (next) {
       const z1 = NET_SHOTS.has(next.code) ? 1.3 : 1.0;
       const after = Math.max(0.25, dist(shot.to, next.from) / (speed * 0.55)) * SLOW_MOTION;
-      segments.push({ t0: t, t1: t + after, p0: [...shot.to, 0], p1: [...next.from, z1], apex: 0.7 });
+      const bounce = DROP_SHOTS.has(shot.code) ? 0.35 : 0.7;
+      segments.push({ t0: t, t1: t + after, p0: [...shot.to, 0], p1: [...next.from, z1], apex: bounce });
       t += after;
     } else if (shot.error === "net") {
       const dir = Math.sign(shot.to[1] - shot.from[1]) || 1;
@@ -114,7 +116,7 @@ function buildTimeline() {
     } else {
       const dx = shot.to[0] - shot.from[0], dy = shot.to[1] - shot.from[1];
       const len = Math.hypot(dx, dy) || 1;
-      const carry = shot.error ? 2.5 : 6;
+      const carry = shot.error || DROP_SHOTS.has(shot.code) ? 2.5 : 6;
       const end = [shot.to[0] + dx / len * carry, shot.to[1] + dy / len * carry];
       segments.push({ t0: t, t1: t + 0.7, p0: [...shot.to, 0], p1: [...end, 0.3], apex: 0.9 });
       t += 0.7;
@@ -161,15 +163,17 @@ function buildPlayerTracks() {
     tracks[hitter].push({ t: t + 0.15, p: tracks[hitter][tracks[hitter].length - 1].p });
 
     const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
-    const atNet = NET_SHOTS.has(shot.code) || shot.approach;
-    const recoverY = SIDE[hitter] * (atNet ? 4.5 : 12.4);
+    const contactDepth = Math.abs(shot.from[1]);
+    const atNet = NET_SHOTS.has(shot.code) || shot.approach || contactDepth < 7;
+    const recoverY = SIDE[hitter] * (atNet ? Math.max(3.5, Math.min(contactDepth, 6)) : 12.4);
     tracks[hitter].push({ t: nextTime, p: [shot.from[0] * 0.35, recoverY] });
 
     if (shots[i + 1]) {
       tracks[receiver].push({ t: contactTimes[i + 1], p: feetFor(receiver, shots[i + 1]) });
     } else {
       const last = tracks[receiver][tracks[receiver].length - 1].p;
-      tracks[receiver].push({ t: endTime, p: [lerp(last[0], shot.to[0], 0.6), last[1]] });
+      const chaseY = shot.to[1] + SIDE[receiver] * 1.5;
+      tracks[receiver].push({ t: endTime, p: [lerp(last[0], shot.to[0], 0.6), lerp(last[1], chaseY, 0.6)] });
     }
   });
   for (const role of ["server", "returner"]) tracks[role].sort((a, b) => a.t - b.t);

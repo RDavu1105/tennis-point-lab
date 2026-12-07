@@ -7,6 +7,10 @@ MID_COURT_SHOTS = {"h", "i"}
 DROP_SHOTS = {"u", "y"}
 LOBS = {"l", "m"}
 
+BOUNCE_CARRY = {"serve": 6.0, "u": 1.2, "y": 1.2, "r": 2.5, "s": 2.5, "l": 2.5, "m": 2.5}
+DEFAULT_CARRY = 3.5
+MAX_DEPTH = 12.8
+
 SERVE_X = {"wide": 3.4, "body": 2.0, "T": 0.4, "unknown": 2.0}
 RETURN_DEPTH_Y = {7: 4.5, 8: 7.5, 9: 10.3, 0: 9.0}
 
@@ -64,12 +68,15 @@ def rally_target(shot, receiver_side, is_return):
     return x, y
 
 
-def contact_y(shot, hitter_side):
+def contact_y(shot, hitter_side, previous_shot, previous_landing_y):
+    """How far from the net the player hits the ball, based on where the last ball bounced."""
     if shot["code"] in NET_SHOTS:
         return hitter_side * 3.5
+    landing_depth = abs(previous_landing_y)
     if shot["code"] in MID_COURT_SHOTS:
-        return hitter_side * 7.0
-    return hitter_side * 11.8
+        return hitter_side * min(landing_depth + 0.4, MAX_DEPTH)
+    carry = BOUNCE_CARRY.get(previous_shot["code"], DEFAULT_CARRY)
+    return hitter_side * min(landing_depth + carry, MAX_DEPTH)
 
 
 def point_path(decoded, server_at_bottom, deuce_court):
@@ -89,8 +96,9 @@ def point_path(decoded, server_at_bottom, deuce_court):
 
     for i, shot in enumerate(shots[1:], start=1):
         hitter_side = side_of(shot["hitter"], server_at_bottom)
-        previous_landing = path[-1]["to"]
-        hit_from = (previous_landing[0], contact_y(shot, hitter_side))
+        previous = path[-1]
+        previous_landing = previous["to"]
+        hit_from = (previous_landing[0], contact_y(shot, hitter_side, previous, previous_landing[1]))
         landing = rally_target(shot, -hitter_side, is_return=(i == 1))
         path.append({**shot, "from": hit_from, "to": landing})
     return path
