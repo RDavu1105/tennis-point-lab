@@ -55,7 +55,7 @@ function compact() {
 }
 
 function overlayHeight() {
-  return compact() ? 176 : 92;
+  return compact() ? 204 : 122;
 }
 
 function fitCamera() {
@@ -93,6 +93,7 @@ const SLOW_MOTION = 2.0;
 const NET_SHOTS = new Set(["v", "z", "o", "p", "j", "k"]);
 const BACKHAND = new Set(["b", "s", "z", "p", "y", "m", "i", "k"]);
 const DROP_SHOTS = new Set(["u", "y"]);
+const PLAYER_COLORS = ["#f5f5f5", "#ff7f50"];
 
 function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
 function lerp(a, b, u) { return a + (b - a) * u; }
@@ -302,8 +303,9 @@ function drawNet() {
 function drawPlayer(role, t) {
   const [x, y] = playerAt(role, t);
   const m = metersToPixels(y);
-  const shirt = role === "server" ? "#f5f5f5" : "#ff7f50";
-  const shorts = role === "server" ? "#1f3b73" : "#2b2b2b";
+  const playerIndex = role === "server" ? D.server_index : 1 - D.server_index;
+  const shirt = PLAYER_COLORS[playerIndex];
+  const shorts = playerIndex === 0 ? "#1f3b73" : "#2b2b2b";
   const right = rightSign(role);
 
   ctx.beginPath();
@@ -531,6 +533,35 @@ function drawShotCard(shot, x0, y0, boxW) {
   }
 }
 
+function drawWinBar(x0, y0, boxW, t) {
+  const before = D.win_before[0], after = D.win_after[0];
+  const u = t < phase.score ? 0 : Math.min(1, (t - phase.score) / 0.8);
+  const p1 = before + (after - before) * ease(u);
+  const h = 22;
+  roundRect(x0, y0, boxW, h + 8, 8, "rgba(0,0,0,0.78)");
+  const inner = boxW - 16;
+  const split = x0 + 8 + inner * p1;
+  roundRect(x0 + 8, y0 + 4, inner, h, 5, PLAYER_COLORS[1]);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0 + 8, y0 + 4, Math.max(0, split - x0 - 8), h);
+  ctx.clip();
+  roundRect(x0 + 8, y0 + 4, inner, h, 5, PLAYER_COLORS[0]);
+  ctx.restore();
+
+  const names = D.scoreboard_before.map(r => r.name.split(" ").slice(-1)[0]);
+  ctx.font = "700 13px -apple-system, Helvetica, Arial";
+  ctx.fillStyle = "#111";
+  ctx.textAlign = "left";
+  ctx.fillText(`${names[0]} ${Math.round(p1 * 100)}%`, x0 + 16, y0 + 20);
+  ctx.textAlign = "right";
+  ctx.fillText(`${Math.round((1 - p1) * 100)}% ${names[1]}`, x0 + boxW - 16, y0 + 20);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.font = "600 10px -apple-system, Helvetica, Arial";
+  if (boxW > 300) ctx.fillText("WIN CHANCE", x0 + boxW / 2, y0 + 19);
+}
+
 function drawBanner(title, lines, accent, yOffset = 0) {
   const bigFont = compact() ? 20 : 28;
   const smallFont = compact() ? 13 : 15;
@@ -538,7 +569,8 @@ function drawBanner(title, lines, accent, yOffset = 0) {
   const head = fitText(title, W - 60);
   let width = ctx.measureText(head).width;
   ctx.font = `600 ${smallFont}px -apple-system, Helvetica, Arial`;
-  const split = compact() ? lines.filter(Boolean).flatMap(line => line.split(" · ")) : lines.filter(Boolean);
+  const kept = lines.filter(Boolean);
+  const split = compact() && kept.length ? [...kept[0].split(" · "), ...kept.slice(1)] : kept;
   const body = split.map(line => fitText(line, W - 60));
   body.forEach(line => { width = Math.max(width, ctx.measureText(line).width); });
   const w = Math.min(W - 20, Math.max(width, 220) + 44);
@@ -568,9 +600,11 @@ function drawOverlay(t) {
 
   if (compact()) {
     drawScoreboard(10, 10, W - 20, t);
-    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], 10, 92, W - 20);
+    drawWinBar(10, 92, W - 20, t);
+    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], 10, 128, W - 20);
   } else {
     drawScoreboard(14, 14, 360, t);
+    drawWinBar(14, 100, 360, t);
     if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], W - 344, 14, 330);
   }
 
@@ -584,7 +618,7 @@ function drawOverlay(t) {
     const fade = Math.min(1, (t - phase.event) / 0.3);
     ctx.save();
     ctx.globalAlpha = fade;
-    drawBanner(D.event.title, [D.event.subtitle, D.chance_line], eventAccent(D.event.title));
+    drawBanner(D.event.title, [D.event.subtitle, compact() ? "" : D.chance_line], eventAccent(D.event.title));
     ctx.restore();
   }
 }

@@ -182,6 +182,9 @@ if not path:
     st.stop()
 
 after = chosen["chance"] + chosen["swing"]
+p1_before = float(chosen["p1_chance"])
+p1_after = after if is_player_1 else 1 - after
+p1_name, p2_name = last_name(details["player_1"]), last_name(details["player_2"])
 winner_name = names[decoded["winner"]] if decoded["winner"] else "Unknown"
 
 rally_length = sum(1 for shot in path if not shot["fault"])
@@ -237,7 +240,10 @@ render_point({
     "shots": shots_for_animation,
     "outcome_banner": banner,
     "winner_banner": f"{winner_name} wins the point",
-    "chance_line": f"{last_name(player)} now {after:.0%} to win the match",
+    "chance_line": f"Win chance · {p1_name} {p1_after:.0%} · {p2_name} {1 - p1_after:.0%}",
+    "win_before": [p1_before, 1 - p1_before],
+    "win_after": [p1_after, 1 - p1_after],
+    "server_index": 0 if server_is_p1 else 1,
     "summary": summary,
     **story,
 })
@@ -254,10 +260,12 @@ st.markdown("**After this point**")
 if story["event"]:
     st.markdown(f"#### {story['event']['title']}")
     st.caption(story["event"]["subtitle"])
-col1, col2, col3 = st.columns(3)
+col1, col2, col3, col4 = st.columns(4)
 col1.metric("Point won by", winner_name)
 col2.metric("How it ended", decoded["outcome"].capitalize())
-col3.metric(f"{last_name(player)}'s chance to win the match", f"{after:.0%}", f"{chosen['swing'] * 100:+.1f} points")
+p1_change = (p1_after - p1_before) * 100
+col3.metric(f"{p1_name}'s win chance", f"{p1_after:.0%}", f"{p1_change:+.1f} points")
+col4.metric(f"{p2_name}'s win chance", f"{1 - p1_after:.0%}", f"{-p1_change:+.1f} points")
 
 with st.expander("About this replay"):
     st.write(
