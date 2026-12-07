@@ -140,32 +140,87 @@ function addEnding(shot, t) {
   return t + 0.7;
 }
 
+// How fast players can run in the replay (meters per replay second). The replay runs at half speed,
+// so 4.2 here is about 8.4 m/s in real time, a full sprint.
+const VMAX = 4.2;
+// After the opponent hits, players split step and read the ball before they start running.
+const REACT = 0.22;
+const OVERHEAD_CODES = new Set(["o", "p"]);
+const LOB_CODES = new Set(["l", "m"]);
+
+function hasTag(shot, tag) { return (shot.tags || []).includes(tag); }
+
+function nextOwnShot(role, i) {
+  for (let k = i + 1; k < shots.length; k++) if (shots[k].hitter === role && !shots[k].fault) return shots[k];
+  return null;
+}
+
+// Where a player heads after hitting shot i: back to the baseline, holding at the net,
+// or still closing in if their next shot is a volley.
+function recoverSpot(role, i) {
+  const shot = shots[i];
+  const depth = Math.abs(shot.from[1]);
+  const next = nextOwnShot(role, i);
+  let y;
+  if (shot.code === "serve") y = shot.approach ? 7.5 : 12.3;
+  else if (next && (next.in_air || NET_SHOTS.has(next.code)) && (shot.approach || depth < 9.5)) {
+    y = lerp(depth, Math.abs(feetFor(role, next)[1]), 0.6);
+  } else if (shot.approach || depth < 7) y = Math.max(3.5, Math.min(depth, 6));
+  else y = 12.4;
+  return [shot.from[0] * 0.35, SIDE[role] * y];
+}
+
+// Where a player is standing at the moment the opponent hits shot i.
+function spotBefore(role, i) {
+  for (let k = i - 1; k >= 0; k--) if (shots[k].hitter === role && !shots[k].fault) return recoverSpot(role, k);
+  return role === "returner" ? returnerReady(shots.some(s => s.fault)) : [shots[0].from[0], shots[0].from[1]];
+}
+
 function buildTimeline() {
   segments.length = 0;
   contactTimes.length = 0;
   let t = D.label_before ? 2.4 : 0.6;
   shots.forEach((shot, i) => {
     contactTimes.push(t);
-    const speed = SPEED[key(shot)] || 26;
+    const short = isShort(shot) && shot.code !== "serve";
+    const speed = short ? Math.min(SPEED[key(shot)] || 26, 13) : (SPEED[key(shot)] || 26);
     const z0 = contactHeight(shot);
-    const flight = Math.max(0.35, dist(shot.from, shot.to) / speed) * SLOW_MOTION;
+    let flight = Math.max(0.35, dist(shot.from, shot.to) / speed) * SLOW_MOTION;
     const next = shots[i + 1];
     const landZ = shot.volleyed && next ? contactHeight(next) : (shot.error === "net" ? 0.45 : 0);
     let apex = APEX[key(shot)] || 1.2;
     if (shot.lofted) apex = 3.6;
     else if (shot.low) apex = 0.35;
     else if (shot.volleyed) apex = Math.min(apex, 0.8);
+    else if (short) apex = Math.max(apex, 1.1);
     apex = clearNet(shot.from, shot.to, z0, landZ, apex, shot.error === "net");
-    segments.push({ t0: t, t1: t + flight, p0: [...shot.from, z0], p1: [...shot.to, landZ], apex });
+
+    const rallyGoesOn = next && !shot.fault;
+    let after = 0;
+    if (rallyGoesOn && !shot.volleyed) {
+      after = Math.max(0.25, dist(shot.to, next.from) / (speed * 0.55)) * SLOW_MOTION;
+    }
+    // If the other player couldn't get there at a full sprint, the ball must have floated longer.
+    // Soft shots (drops, lobs, moonballs) can slow down a lot; hard drives only a little.
+    if (rallyGoesOn) {
+      const need = dist(spotBefore(next.hitter, i), feetFor(next.hitter, next));
+      const available = Math.max(0.3, flight + after - REACT);
+      const soft = short || shot.lofted || LOB_CODES.has(shot.code);
+      const scale = Math.min(soft ? 1.8 : 1.4, Math.max(1, need / (VMAX * available)));
+      flight *= scale;
+      after *= scale;
+    }
+
+    const curve = hasTag(shot, "sidespin") ? 0.8 * (Math.sign(shot.to[0] - shot.from[0]) || 1) : 0;
+    segments.push({ t0: t, t1: t + flight, p0: [...shot.from, z0], p1: [...shot.to, landZ], apex, curve });
     t += flight;
     shot.landTime = t;
 
-    if (next && !shot.fault && shot.volleyed) {
+    if (rallyGoesOn && shot.volleyed) {
       // hit out of the air, so there's no bounce before the next shot
-    } else if (next && !shot.fault) {
+    } else if (rallyGoesOn) {
       const z1 = contactHeight(next);
-      const after = Math.max(0.25, dist(shot.to, next.from) / (speed * 0.55)) * SLOW_MOTION;
-      const bounce = isShort(shot) ? 0.35 : 0.7;
+      const bounce = short ? 0.35 : 0.7;
       segments.push({ t0: t, t1: t + after, p0: [...shot.to, 0], p1: [...next.from, z1], apex: bounce });
       t += after;
     } else {
@@ -197,7 +252,8 @@ function ballAt(t) {
   const s = segmentAt(t);
   if (!s) return [0, 0, 0];
   const u = Math.max(0, Math.min(1, (t - s.t0) / (s.t1 - s.t0)));
-  return [lerp(s.p0[0], s.p1[0], u), lerp(s.p0[1], s.p1[1], u),
+  const bend = (s.curve || 0) * 4 * u * (1 - u);
+  return [lerp(s.p0[0], s.p1[0], u) + bend, lerp(s.p0[1], s.p1[1], u),
           lerp(s.p0[2], s.p1[2], u) + s.apex * 4 * u * (1 - u)];
 }
 
@@ -214,7 +270,12 @@ function feetFor(role, shot) {
   return [shot.from[0] - racketSide(role, shot) * reach, shot.from[1] - SIDE[role] * behind];
 }
 
-const tracks = { server: [], returner: [] };
+// A point partway from a toward b, never more than maxDist away from a.
+function toward(a, b, maxDist) {
+  const d = dist(a, b);
+  if (d <= maxDist) return b;
+  return [lerp(a[0], b[0], maxDist / d), lerp(a[1], b[1], maxDist / d)];
+}
 
 function returnerReady(secondServe) {
   const right = rightSign("returner");
@@ -222,7 +283,47 @@ function returnerReady(secondServe) {
   return [towardBox * 2.6, SIDE.returner * (secondServe ? 11.9 : 12.7)];
 }
 
+const tracks = { server: [], returner: [] };
+const slides = [];
+const splitSteps = { server: [], returner: [] };
+
+// When a player slides into a shot, by surface. Distances in meters, speeds in replay m/s.
+// Clay: almost any hard run ends in a long slide. Hard and grass: only big, fast runs, and shorter.
+const SLIDE_RULES = {
+  Clay:  { minDist: 2.0, minSpeed: 2.0, share: 0.25, minLen: 0.9, maxLen: 2.2 },
+  Grass: { minDist: 3.5, minSpeed: 3.0, share: 0.15, minLen: 0.5, maxLen: 0.9 },
+  Hard:  { minDist: 3.5, minSpeed: 3.0, share: 0.15, minLen: 0.5, maxLen: 1.0 },
+};
+const SLIDE = SLIDE_RULES[D.surface] || SLIDE_RULES.Hard;
+
+function slideLength(shot, start, end, time) {
+  if (shot.code === "serve" || OVERHEAD_CODES.has(shot.code)) return 0;
+  const d = dist(start, end);
+  const forced = hasTag(shot, "slide");
+  if (!forced && shot.in_air) return 0;
+  if (!forced && (d < SLIDE.minDist || d / Math.max(0.2, time) < SLIDE.minSpeed)) return 0;
+  if (d < 0.8) return 0;
+  return Math.min(d * 0.6, Math.max(SLIDE.minLen, Math.min(SLIDE.maxLen, d * SLIDE.share)));
+}
+
+// Run from start to end, arriving at time t1. A run that ends in a slide speeds up first,
+// then glides and slows down into the shot, with no jump in speed between the two.
+function addRun(role, t0, start, end, t1, shot) {
+  const len = slideLength(shot, start, end, t1 - t0);
+  if (!len) { tracks[role].push({ t: t1, p: end }); return; }
+  const d = dist(start, end);
+  const dir = [(end[0] - start[0]) / d, (end[1] - start[1]) / d];
+  const slideStart = [end[0] - dir[0] * len, end[1] - dir[1] * len];
+  const tSlide = t0 + (t1 - t0) * (d - len) / d;
+  tracks[role].push({ t: tSlide, p: slideStart, mode: "in" });
+  tracks[role].push({ t: t1, p: end, mode: "out" });
+  slides.push({ role, t0: tSlide, t1, a: slideStart, b: end, dir });
+}
+
 function buildPlayerTracks() {
+  slides.length = 0;
+  splitSteps.server.length = 0;
+  splitSteps.returner.length = 0;
   tracks.server = [{ t: 0, p: [shots[0].from[0], shots[0].from[1]] }];
   tracks.returner = [{ t: 0, p: returnerReady(false) }];
 
@@ -230,9 +331,9 @@ function buildPlayerTracks() {
     const hitter = shot.hitter;
     const receiver = hitter === "server" ? "returner" : "server";
     const t = contactTimes[i];
+    const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
 
     if (shot.fault) {
-      const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
       const serverNow = tracks[hitter][tracks[hitter].length - 1].p;
       const returnerNow = tracks[receiver][tracks[receiver].length - 1].p;
       const nextSpot = shots[i + 1] ? [shots[i + 1].from[0], shots[i + 1].from[1]] : serverNow;
@@ -241,28 +342,42 @@ function buildPlayerTracks() {
       tracks[receiver].push({ t: nextTime - 0.3, p: returnerReady(true) });
       return;
     }
-    if (i > 0) tracks[hitter].push({ t, p: feetFor(hitter, shot) });
-    tracks[hitter].push({ t: t + 0.15, p: tracks[hitter][tracks[hitter].length - 1].p });
 
-    const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
-    const contactDepth = Math.abs(shot.from[1]);
-    const nextOwn = shots.slice(i + 1).find(s => s.hitter === hitter && !s.fault);
-    if (nextOwn) {
-      const target = feetFor(hitter, nextOwn);
-      const here = feetFor(hitter, shot);
-      tracks[hitter].push({ t: nextTime, p: [lerp(here[0], 0, 0.4), lerp(here[1], target[1], 0.6)] });
+    // The hitter finishes the swing (longer after a slide), then recovers.
+    const slid = slides.some(s => s.role === hitter && Math.abs(s.t1 - t) < 1e-6);
+    const hold = slid ? 0.4 : 0.15;
+    const here = tracks[hitter][tracks[hitter].length - 1].p;
+    tracks[hitter].push({ t: t + hold, p: here });
+    if (shots[i + 1]) {
+      tracks[hitter].push({ t: Math.max(t + hold + 0.1, nextTime), p: recoverSpot(hitter, i) });
     } else {
-      const atNet = shot.approach || contactDepth < 7;
-      const recoverY = SIDE[hitter] * (atNet ? Math.max(3.5, Math.min(contactDepth, 6)) : 12.4);
-      tracks[hitter].push({ t: nextTime, p: [shot.from[0] * 0.35, recoverY] });
+      // Point's over: only drift back as far as a real sprint allows before the replay ends.
+      const time = Math.max(0.1, endTime - t - hold);
+      tracks[hitter].push({ t: t + hold + time, p: toward(here, recoverSpot(hitter, i), VMAX * 0.6 * time) });
     }
 
-    if (shots[i + 1]) {
-      tracks[receiver].push({ t: contactTimes[i + 1], p: feetFor(receiver, shots[i + 1]) });
+    // The receiver split steps as the ball is hit, reads it, then runs to the next contact.
+    const start = spotBefore(receiver, i);
+    tracks[receiver].push({ t, p: start });
+    splitSteps[receiver].push(t);
+    const react = Math.min(REACT, 0.3 * (nextTime - t));
+    let runFrom = start, t0 = t + react;
+    if (hasTag(shot, "fake_drop")) {
+      // Fooled by the drop shot motion: two steps in, then has to turn and react to the slice.
+      runFrom = [start[0], start[1] - SIDE[receiver] * 0.9];
+      tracks[receiver].push({ t: t + 0.3, p: runFrom });
+      t0 = t + 0.45;
+    }
+    tracks[receiver].push({ t: t0, p: runFrom });
+
+    const next = shots[i + 1];
+    if (next) {
+      addRun(receiver, t0, runFrom, feetFor(receiver, next), Math.max(t0 + 0.1, nextTime), next);
     } else {
-      const last = tracks[receiver][tracks[receiver].length - 1].p;
-      const chaseY = shot.to[1] + SIDE[receiver] * 1.5;
-      tracks[receiver].push({ t: endTime, p: [lerp(last[0], shot.to[0], 0.6), lerp(last[1], chaseY, 0.6)] });
+      // Chasing a ball they won't reach: run toward it at sprint speed until the replay ends.
+      const time = Math.max(0.1, endTime - t0);
+      const chase = [lerp(runFrom[0], shot.to[0], 0.6), lerp(runFrom[1], shot.to[1] + SIDE[receiver] * 1.5, 0.6)];
+      tracks[receiver].push({ t: t0 + time, p: toward(runFrom, chase, VMAX * 0.8 * time) });
     }
   });
   for (const role of ["server", "returner"]) tracks[role].sort((a, b) => a.t - b.t);
@@ -274,11 +389,24 @@ function playerAt(role, t) {
   for (let i = 1; i < k.length; i++) {
     if (t <= k[i].t) {
       const span = k[i].t - k[i - 1].t;
-      const u = span > 0 ? ease((t - k[i - 1].t) / span) : 1;
-      return [lerp(k[i - 1].p[0], k[i].p[0], u), lerp(k[i - 1].p[1], k[i].p[1], u)];
+      const u = span > 0 ? (t - k[i - 1].t) / span : 1;
+      const mode = k[i].mode;
+      const e = mode === "in" ? u * u : mode === "out" ? 1 - (1 - u) * (1 - u) : ease(u);
+      return [lerp(k[i - 1].p[0], k[i].p[0], e), lerp(k[i - 1].p[1], k[i].p[1], e)];
     }
   }
   return k[k.length - 1].p;
+}
+
+// How deep into a slide the player is: 0 = not sliding, 1 = fully down.
+function slideAt(role, t) {
+  for (const s of slides) {
+    if (s.role !== role || t < s.t0 || t > s.t1 + 0.4) continue;
+    const down = Math.min(1, (t - s.t0) / 0.12);
+    const up = t > s.t1 ? 1 - (t - s.t1) / 0.4 : 1;
+    return { slide: s, amount: Math.max(0, Math.min(down, up)) };
+  }
+  return null;
 }
 
 function swingFor(role, t) {
@@ -347,6 +475,10 @@ function swingProfile(shot) {
   const code = shot.code;
   if (code === "serve") return { overhead: true, zFrom: 1.2, zTo: 2.75, zEnd: 0.8, lift: 0.18, crouch: 0 };
   if (code === "o" || code === "p") return { overhead: true, zFrom: 1.7, zTo: 2.9, zEnd: 1.0, lift: 0.45, crouch: 0 };
+  // Chop: racket starts high and cuts steeply down under the ball.
+  if (hasTag(shot, "chop")) return { angleFrom: -15, angleTo: 35, zFrom: 1.6, zTo: 0.5, crouch: 0.3, lift: 0 };
+  // Fake drop shot: shows the soft drop shot preparation, then switches to a slice at the last moment.
+  if (hasTag(shot, "fake_drop")) return { fake: true, angleFrom: -45, angleTo: 50, zFrom: 1.35, zTo: 0.9, crouch: 0.12, lift: 0 };
   if ((code === "v" || code === "z") && shot.short) return { angleFrom: -15, angleTo: 10, zFrom: 1.1, zTo: 1.05, crouch: 0.2, lift: 0 };
   if (shot.low) return { angleFrom: -20, angleTo: 30, zFrom: 0.3, zTo: 0.55, crouch: 0.45, lift: 0 };
   if (shot.in_air && (code === "r" || code === "s")) return { angleFrom: -10, angleTo: 30, zFrom: 1.2, zTo: 0.7, crouch: 0.3, lift: 0 };
@@ -372,8 +504,14 @@ function drawPlayer(role, t) {
   const profile = swing ? swingProfile(swing.shot) : null;
   const ph = swing ? swing.phase : 0;
   const bump = swing ? Math.max(0, 1 - Math.abs(ph + 0.15) * 1.3) : 0;
-  const lift = profile ? profile.lift * bump : 0;
-  const crouch = profile ? profile.crouch * Math.max(0, 1 - Math.abs(ph) * 0.8) : 0;
+  // Split step: a small hop right as the opponent hits the ball.
+  const hop = swing ? 0 : splitSteps[role].reduce((best, ts) => Math.max(best, 1 - Math.abs(t - ts) / 0.12), 0);
+  const lift = (profile ? profile.lift * bump : 0) + 0.08 * Math.max(0, hop);
+  const sliding = slideAt(role, t);
+  const slideDown = sliding ? 0.38 * sliding.amount : 0;
+  const crouch = (profile ? profile.crouch * Math.max(0, 1 - Math.abs(ph) * 0.8) : 0) + slideDown;
+  const before = playerAt(role, t - 0.06);
+  const speedNow = Math.hypot(x - before[0], y - before[1]) / 0.06;
 
   ctx.beginPath();
   const foot = P(x, y, 0);
@@ -383,12 +521,29 @@ function drawPlayer(role, t) {
   ctx.fill();
 
   const hip = 0.9 - crouch + lift;
-  const running = lift > 0 ? 0 : Math.sin(t * 14) * 0.12;
-  const knee = crouch * 0.6;
-  line(P(x - 0.12, y, hip), P(x - 0.18 - knee + running, y, lift + 0.45 - crouch * 0.5), "#e8c9a8", 0.13 * m);
-  line(P(x - 0.18 - knee + running, y, lift + 0.45 - crouch * 0.5), P(x - 0.15 + running, y, lift), "#e8c9a8", 0.12 * m);
-  line(P(x + 0.12, y, hip), P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), "#e8c9a8", 0.13 * m);
-  line(P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), P(x + 0.15 - running, y, lift), "#e8c9a8", 0.12 * m);
+  const skin = "#e8c9a8";
+  if (sliding && sliding.amount > 0.3) {
+    // Slide: front leg stretched out in the direction of the slide, back knee bent low to the ground.
+    const [dx, dy] = sliding.slide.dir;
+    const side = [-dy, dx];
+    const frontKnee = P(x + dx * 0.38 + side[0] * 0.1, y + dy * 0.38 + side[1] * 0.1, 0.3);
+    const frontFoot = P(x + dx * 0.72 + side[0] * 0.12, y + dy * 0.72 + side[1] * 0.12, 0.02);
+    const backKnee = P(x - dx * 0.1 - side[0] * 0.12, y - dy * 0.1 - side[1] * 0.12, 0.14);
+    const backFoot = P(x - dx * 0.42 - side[0] * 0.15, y - dy * 0.42 - side[1] * 0.15, 0.03);
+    line(P(x + side[0] * 0.1, y + side[1] * 0.1, hip), frontKnee, skin, 0.13 * m);
+    line(frontKnee, frontFoot, skin, 0.12 * m);
+    line(P(x - side[0] * 0.1, y - side[1] * 0.1, hip), backKnee, skin, 0.13 * m);
+    line(backKnee, backFoot, skin, 0.12 * m);
+  } else {
+    // Legs swing more the faster the player is running, and stay still when standing.
+    const stride = lift > 0 ? 0 : Math.min(1, speedNow / 2.2) * 0.14;
+    const running = Math.sin(t * 16) * stride;
+    const knee = crouch * 0.6;
+    line(P(x - 0.12, y, hip), P(x - 0.18 - knee + running, y, lift + 0.45 - crouch * 0.5), skin, 0.13 * m);
+    line(P(x - 0.18 - knee + running, y, lift + 0.45 - crouch * 0.5), P(x - 0.15 + running, y, lift), skin, 0.12 * m);
+    line(P(x + 0.12, y, hip), P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), skin, 0.13 * m);
+    line(P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), P(x + 0.15 - running, y, lift), skin, 0.12 * m);
+  }
   poly([P(x - 0.2, y, hip + 0.05), P(x + 0.2, y, hip + 0.05), P(x + 0.2, y, hip - 0.2), P(x - 0.2, y, hip - 0.2)], shorts);
   poly([P(x - 0.24, y, hip + 0.58), P(x + 0.24, y, hip + 0.58), P(x + 0.2, y, hip + 0.02), P(x - 0.2, y, hip + 0.02)], shirt);
   const head = P(x, y, hip + 0.76);
@@ -413,7 +568,9 @@ function drawPlayer(role, t) {
     shoulderX = x + side * 0.22;
     const forward = -SIDE[role];
     const p = profile || { angleFrom: -20, angleTo: -20, zFrom: 1.0, zTo: 1.0 };
-    const u = swing ? (ph + 1) / 2 : 0;
+    let u = swing ? (ph + 1) / 2 : 0;
+    // The fake holds the drop shot shape, then the racket whips through as a slice.
+    if (p.fake && swing) u = ph < -0.2 ? 0.1 * (ph + 1) : lerp(0.08, 1, (ph + 0.2) / 1.2);
     const angle = lerp(p.angleFrom, p.angleTo, u) * Math.PI / 180;
     const reach = 0.75;
     tipX = shoulderX + side * reach * Math.cos(angle);
@@ -436,6 +593,71 @@ function drawPlayer(role, t) {
   ctx.fillStyle = "white";
   const label = SIDE[role] < 0 ? P(x, y, -0.6) : P(x, y, 2.15);
   ctx.fillText(D.names[role], label[0], label[1]);
+}
+
+// Marks left on the court: slide marks and ball marks on clay, faint scuffs on grass.
+function drawGroundMarks(t) {
+  const clay = D.surface === "Clay", grass = D.surface === "Grass";
+  if (!clay && !grass) return;
+
+  if (clay) {
+    shots.forEach((shot, i) => {
+      const next = shots[i + 1];
+      if (shot.landTime === undefined || t < shot.landTime) return;
+      if (shot.error === "net" || (shot.volleyed && next && !shot.fault)) return;
+      const c = P(shot.to[0], shot.to[1], 0);
+      const m = metersToPixels(shot.to[1]);
+      ctx.beginPath();
+      ctx.ellipse(c[0], c[1], 0.16 * m, 0.06 * m, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(120, 52, 28, 0.55)";
+      ctx.fill();
+    });
+  }
+
+  slides.forEach(s => {
+    if (t < s.t0) return;
+    const u = Math.min(1, (t - s.t0) / (s.t1 - s.t0));
+    const e = 1 - (1 - u) * (1 - u);
+    const [dx, dy] = s.dir;
+    const side = [-dy * 0.2, dx * 0.2];
+    const a = [s.a[0] + dx * 0.5, s.a[1] + dy * 0.5];
+    const b = [lerp(s.a[0], s.b[0], e) + dx * 0.6, lerp(s.a[1], s.b[1], e) + dy * 0.6];
+    const strip = [P(a[0] - side[0], a[1] - side[1]), P(b[0] - side[0], b[1] - side[1]),
+                   P(b[0] + side[0], b[1] + side[1]), P(a[0] + side[0], a[1] + side[1])];
+    if (clay) {
+      poly(strip, "rgba(238, 178, 135, 0.9)", "rgba(125, 55, 30, 0.55)", 1.5);
+      const pile = P(b[0] + dx * 0.12, b[1] + dy * 0.12);
+      const m = metersToPixels(b[1]);
+      ctx.beginPath();
+      ctx.ellipse(pile[0], pile[1], 0.2 * m, 0.08 * m, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(150, 66, 36, 0.6)";
+      ctx.fill();
+    } else {
+      poly(strip, "rgba(215, 235, 170, 0.3)");
+    }
+  });
+}
+
+// Clay dust kicked up during a slide.
+function drawDust(t) {
+  if (D.surface !== "Clay") return;
+  slides.forEach(s => {
+    for (let k = 0; k < 10; k++) {
+      const share = k / 9;
+      const birth = s.t0 + (s.t1 - s.t0) * share;
+      const age = t - birth;
+      if (age < 0 || age > 1.0) continue;
+      const e = 1 - (1 - share) * (1 - share);
+      const x = lerp(s.a[0], s.b[0], e) + s.dir[0] * 0.6 + Math.sin(k * 2.3) * 0.25;
+      const y = lerp(s.a[1], s.b[1], e) + s.dir[1] * 0.6 + Math.cos(k * 1.7) * 0.15;
+      const c = P(x, y, 0.1 + 0.4 * age);
+      const m = metersToPixels(y);
+      ctx.beginPath();
+      ctx.arc(c[0], c[1], (0.12 + 0.45 * age) * m, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(210, 145, 105, ${0.35 * (1 - age)})`;
+      ctx.fill();
+    }
+  });
 }
 
 function drawBall(t) {
@@ -761,12 +983,14 @@ function draw(t) {
   const ball = ballAt(t);
   const far = SIDE.server > 0 ? "server" : "returner";
   const near = far === "server" ? "returner" : "server";
+  drawGroundMarks(t);
   drawFaultMark(t);
   drawPlayer(far, t);
   if (ball[1] > 0) drawBall(t);
   drawNet();
   if (ball[1] <= 0) drawBall(t);
   drawPlayer(near, t);
+  drawDust(t);
   drawOverlay(t);
 }
 

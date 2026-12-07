@@ -11,6 +11,7 @@ from db import get_connection
 from decode_points import decode_point
 from match_picker import pick_match
 from match_timeline import load_match, match_timeline, parse_points
+from shot_notes import TAG_WORDS, apply_tags, load_video_notes, point_notes
 from score_events import (
     finished_set_from_state, point_text, score_change, score_state, scoreboard_rows, set_history, situation,
 )
@@ -37,6 +38,11 @@ def load_point_data(match_id):
     hands = {"player_1": info["pl_1_hand"], "player_2": info["pl_2_hand"]}
     final_tb_to_10 = info["final_tb"] == "A"
     return timeline, details, points, hands, final_tb_to_10, set_history(points)
+
+
+@st.cache_data
+def video_notes():
+    return load_video_notes()
 
 
 def is_deuce_court(row):
@@ -87,14 +93,25 @@ def shot_text(shot, names, hands):
             parts.append("serve and volley")
     else:
         name = shot["shot"]
+        tags = set(shot.get("tags", []))
+        chop = "chop " if "chop" in tags else ""
         in_air_groundstroke = shot.get("in_air") and shot["code"] in ("f", "b", "r", "s")
         if in_air_groundstroke and shot["code"] in ("r", "s"):
             hand = "forehand" if shot["code"] == "r" else "backhand"
-            name = f"{hand} chop {'drop ' if shot.get('short_landing') else ''}volley"
+            kind = "drop volley" if shot.get("short_landing") else "slice volley"
+            name = f"{hand} {chop}{kind}"
         elif in_air_groundstroke:
             name = f"{name} volley"
+        elif shot["code"] in ("r", "s") and chop:
+            name = f"{'forehand' if shot['code'] == 'r' else 'backhand'} chop"
+        elif shot["code"] in ("h", "i") and shot.get("short_landing"):
+            name = f"{name} drop"
         title = f"{hitter} · {name.capitalize()}"
         parts = []
+        special = [TAG_WORDS[t] for t in sorted(tags) if t != "chop"]
+        if special:
+            source = "from video" if shot.get("tag_source") == "video" else "charter's note"
+            parts.append(f"{', '.join(special)} ({source})")
         if shot.get("lofted"):
             parts.append("high defensive moonball")
         if shot["direction"] == 2:
@@ -214,6 +231,9 @@ hands = {
     "returner": raw_hands["player_2"] if server_is_p1 else raw_hands["player_1"],
 }
 decoded = decode_point(clean(row["first_serve"]), clean(row["second_serve"]))
+special_shots, notes_to_show = point_notes(
+    match_id, chosen["point"], clean(row.get("notes")), decoded["shots"], video_notes())
+decoded = apply_tags(decoded, special_shots)
 server_at_bottom = server_is_p1 if player_1_at_bottom(row, history[chosen["point"]]) else not server_is_p1
 path = point_path(decoded, server_at_bottom=server_at_bottom, deuce_court=is_deuce_court(row))
 
@@ -250,6 +270,7 @@ for shot in path:
         "lofted": shot.get("lofted", False),
         "in_air": shot.get("in_air", False),
         "fault": shot["fault"],
+        "tags": shot.get("tags", []),
         "counter": counter,
         "from": list(shot["from"]),
         "to": list(shot["to"]),
@@ -347,8 +368,15 @@ with st.expander("About this replay"):
     st.write(
         "Shot types, directions, and depths come from the Match Charting Project. Court positions are "
         "approximate zones, not exact ball tracking, and the ball speed in the animation is for viewing "
-        "only. Use the Previous and Next buttons, or the left and right arrow keys, to move between points."
+        "only. Slides are worked out from how far and how fast a player has to run on that surface. "
+        "Special shots like fakes, sidespin, and chops only appear when the charter noted them or we "
+        "confirmed them on video, and the shot description says which. Use the Previous and Next buttons, or the left and right arrow keys, to move between points."
     )
+
+if notes_to_show:
+    with st.expander("Notes on this point"):
+        for source, text in notes_to_show:
+            st.write(f"**{source}:** {text}")
 
 with st.expander("Shot-by-shot description (text version of the replay)"):
     for i, shot in enumerate(shots_for_animation, start=1):

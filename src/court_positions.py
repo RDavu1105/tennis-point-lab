@@ -17,6 +17,7 @@ FORWARD_LIMIT = 9.5
 NET_DEPTH = 3.5
 APPROACH_DEPTH = 7.5
 SHORT_LANDING = 2.3
+PUSHED_DEEP = 10.8
 
 BOUNCE_CARRY = {"serve": 6.0, "u": 1.2, "y": 1.2, "r": 2.5, "s": 2.5, "l": 2.5, "m": 2.5}
 DEFAULT_CARRY = 3.5
@@ -60,7 +61,9 @@ def rally_target(shot, receiver_side, is_return):
     x_by_direction = {1: 2.9 * receiver_right, 2: 0.0, 3: -2.9 * receiver_right}
     x = x_by_direction.get(shot["direction"], 0.0)
 
-    if is_short(shot):
+    if shot.get("push_deep"):
+        depth = PUSHED_DEEP
+    elif is_short(shot):
         depth = 2.8
     elif shot["code"] in LOBS:
         depth = 10.8
@@ -159,7 +162,7 @@ def point_path(decoded, server_at_bottom, deuce_court):
             if following["code"] not in OVERHEADS and abs(current["from"][1]) < 7:
                 current["low"] = True
                 following["low"] = True
-        elif following.get("position") == "net":
+        elif following.get("position") == "net" and not current.get("push_deep"):
             side = 1 if current["to"][1] > 0 else -1
             current["to"] = (current["to"][0], side * SHORT_LANDING)
             current["short_landing"] = True
