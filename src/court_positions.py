@@ -80,19 +80,21 @@ def contact_y(shot, hitter_side, previous_shot, previous_landing_y):
 
 
 def point_path(decoded, server_at_bottom, deuce_court):
-    """List of shots with where each was hit from and where it landed."""
-    if not decoded["shots"]:
-        serves = decoded.get("faults", [])
-        if not serves:
-            return []
-        shots = serves[-1:]
-    else:
-        shots = decoded["shots"]
-
-    path = []
+    """Every serve and shot in the point, with where it was hit from and where it landed."""
+    faults = decoded.get("faults", [])
+    shots = decoded["shots"]
     server_side = side_of("server", server_at_bottom)
+    path = []
+
+    for number, fault in enumerate(faults, start=1):
+        start, landing = serve_positions(fault, server_side, deuce_court)
+        path.append({**fault, "from": start, "to": landing, "serve_number": number, "fault": True})
+
+    if not shots:
+        return path
+
     start, landing = serve_positions(shots[0], server_side, deuce_court)
-    path.append({**shots[0], "from": start, "to": landing})
+    path.append({**shots[0], "from": start, "to": landing, "serve_number": len(faults) + 1, "fault": False})
 
     for i, shot in enumerate(shots[1:], start=1):
         hitter_side = side_of(shot["hitter"], server_at_bottom)
@@ -100,5 +102,5 @@ def point_path(decoded, server_at_bottom, deuce_court):
         previous_landing = previous["to"]
         hit_from = (previous_landing[0], contact_y(shot, hitter_side, previous, previous_landing[1]))
         landing = rally_target(shot, -hitter_side, is_return=(i == 1))
-        path.append({**shot, "from": hit_from, "to": landing})
+        path.append({**shot, "from": hit_from, "to": landing, "fault": False})
     return path

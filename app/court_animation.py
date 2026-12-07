@@ -89,6 +89,20 @@ const contactTimes = [];
 const segments = [];
 let endTime = 0;
 
+function addEnding(shot, t) {
+  if (shot.error === "net") {
+    const dir = Math.sign(shot.to[1] - shot.from[1]) || 1;
+    segments.push({ t0: t, t1: t + 0.4, p0: [...shot.to, 0.45], p1: [shot.to[0], -dir * 0.4, 0], apex: 0.1 });
+    return t + 0.4;
+  }
+  const dx = shot.to[0] - shot.from[0], dy = shot.to[1] - shot.from[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const carry = shot.error || DROP_SHOTS.has(shot.code) ? 2.5 : 6;
+  const end = [shot.to[0] + dx / len * carry, shot.to[1] + dy / len * carry];
+  segments.push({ t0: t, t1: t + 0.7, p0: [...shot.to, 0], p1: [...end, 0.3], apex: 0.9 });
+  return t + 0.7;
+}
+
 function buildTimeline() {
   segments.length = 0;
   contactTimes.length = 0;
@@ -103,38 +117,34 @@ function buildTimeline() {
     t += flight;
 
     const next = shots[i + 1];
-    if (next) {
+    if (next && !shot.fault) {
       const z1 = NET_SHOTS.has(next.code) ? 1.3 : 1.0;
       const after = Math.max(0.25, dist(shot.to, next.from) / (speed * 0.55)) * SLOW_MOTION;
       const bounce = DROP_SHOTS.has(shot.code) ? 0.35 : 0.7;
       segments.push({ t0: t, t1: t + after, p0: [...shot.to, 0], p1: [...next.from, z1], apex: bounce });
       t += after;
-    } else if (shot.error === "net") {
-      const dir = Math.sign(shot.to[1] - shot.from[1]) || 1;
-      segments.push({ t0: t, t1: t + 0.4, p0: [...shot.to, landZ], p1: [shot.to[0], -dir * 0.4, 0], apex: 0.1 });
-      t += 0.4;
     } else {
-      const dx = shot.to[0] - shot.from[0], dy = shot.to[1] - shot.from[1];
-      const len = Math.hypot(dx, dy) || 1;
-      const carry = shot.error || DROP_SHOTS.has(shot.code) ? 2.5 : 6;
-      const end = [shot.to[0] + dx / len * carry, shot.to[1] + dy / len * carry];
-      segments.push({ t0: t, t1: t + 0.7, p0: [...shot.to, 0], p1: [...end, 0.3], apex: 0.9 });
-      t += 0.7;
+      t = addEnding(shot, t);
+      if (next) {
+        segments.push({ t0: t, t1: t + 1.2, p0: [...next.from, 2.8], p1: [...next.from, 2.8], apex: 0, hidden: true });
+        t += 1.2;
+      }
     }
   });
   endTime = t;
 }
 
+function segmentAt(t) {
+  for (const s of segments) if (t <= s.t1) return s;
+  return segments[segments.length - 1];
+}
+
 function ballAt(t) {
-  for (const s of segments) {
-    if (t <= s.t1) {
-      const u = Math.max(0, Math.min(1, (t - s.t0) / (s.t1 - s.t0)));
-      return [lerp(s.p0[0], s.p1[0], u), lerp(s.p0[1], s.p1[1], u),
-              lerp(s.p0[2], s.p1[2], u) + s.apex * 4 * u * (1 - u)];
-    }
-  }
-  const last = segments[segments.length - 1];
-  return last ? last.p1 : [0, 0, 0];
+  const s = segmentAt(t);
+  if (!s) return [0, 0, 0];
+  const u = Math.max(0, Math.min(1, (t - s.t0) / (s.t1 - s.t0)));
+  return [lerp(s.p0[0], s.p1[0], u), lerp(s.p0[1], s.p1[1], u),
+          lerp(s.p0[2], s.p1[2], u) + s.apex * 4 * u * (1 - u)];
 }
 
 // ---------- Players ----------
@@ -152,13 +162,24 @@ const tracks = { server: [], returner: [] };
 
 function buildPlayerTracks() {
   tracks.server = [{ t: 0, p: [shots[0].from[0], shots[0].from[1]] }];
-  const first = shots[1] ? shots[1].from : shots[0].to;
-  tracks.returner = [{ t: 0, p: [first[0] * 0.9, SIDE.returner * 12.3] }];
+  const firstReturn = shots.find(s => s.hitter === "returner");
+  const startX = firstReturn ? firstReturn.from[0] : shots[shots.length - 1].to[0];
+  tracks.returner = [{ t: 0, p: [startX * 0.9, SIDE.returner * 12.3] }];
 
   shots.forEach((shot, i) => {
     const hitter = shot.hitter;
     const receiver = hitter === "server" ? "returner" : "server";
     const t = contactTimes[i];
+
+    if (shot.fault) {
+      const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
+      const serverNow = tracks[hitter][tracks[hitter].length - 1].p;
+      const returnerNow = tracks[receiver][tracks[receiver].length - 1].p;
+      const nextSpot = shots[i + 1] ? [shots[i + 1].from[0], shots[i + 1].from[1]] : serverNow;
+      tracks[hitter].push({ t: nextTime, p: nextSpot });
+      tracks[receiver].push({ t: nextTime, p: returnerNow });
+      return;
+    }
     if (i > 0) tracks[hitter].push({ t, p: feetFor(hitter, shot) });
     tracks[hitter].push({ t: t + 0.15, p: tracks[hitter][tracks[hitter].length - 1].p });
 
@@ -318,6 +339,8 @@ function drawPlayer(role, t) {
 
 function drawBall(t) {
   if (t < contactTimes[0] - 0.3) return;
+  const seg = segmentAt(t);
+  if (seg && seg.hidden) return;
   const [x, y, z] = ballAt(t);
   const m = metersToPixels(y);
   const shadow = P(x, y, 0);
@@ -360,7 +383,7 @@ function drawOverlay(t) {
   ctx.fillText(D.score, 26, 34);
   ctx.fillStyle = "white";
   ctx.font = "600 14px -apple-system, Helvetica, Arial";
-  ctx.fillText(`${D.names.server} serving · ${D.serve_label}`, 26, 56);
+  ctx.fillText(`${D.names.server} serving`, 26, 56);
 
   if (t >= contactTimes[0] - 0.1) {
     const lines = [shot.title, shot.detail].filter(Boolean);
@@ -369,7 +392,7 @@ function drawOverlay(t) {
     roundRect(x0, 14, boxW, 30 + lines.length * 20, 8, "rgba(0,0,0,0.6)");
     ctx.fillStyle = "#e8ff3a";
     ctx.font = "600 12px -apple-system, Helvetica, Arial";
-    ctx.fillText(`SHOT ${current + 1} OF ${shots.length}`, x0 + 12, 32);
+    ctx.fillText(shot.counter, x0 + 12, 32);
     ctx.fillStyle = "white";
     ctx.font = "600 15px -apple-system, Helvetica, Arial";
     ctx.fillText(lines[0], x0 + 12, 54);

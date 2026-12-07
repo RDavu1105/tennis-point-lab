@@ -48,13 +48,13 @@ def clean(value):
     return None if value != value else value
 
 
-def shot_text(shot, names, hands, serve_number):
+def shot_text(shot, names, hands):
     """A title and a detail line describing one shot."""
     hitter = names[shot["hitter"]]
     receiver = "returner" if shot["hitter"] == "server" else "server"
 
     if shot["shot"] == "serve":
-        title = f"{hitter} · {'1st' if serve_number == 1 else '2nd'} serve"
+        title = f"{hitter} · {'1st' if shot['serve_number'] == 1 else '2nd'} serve"
         parts = [SERVE_WORDS.get(shot["direction"], "")]
         if shot["approach"]:
             parts.append("serve and volley")
@@ -139,18 +139,23 @@ col1.metric("Point won by", winner_name)
 col2.metric("How it ended", decoded["outcome"].capitalize())
 col3.metric(f"{player}'s chance", f"{after:.0%}", f"{chosen['swing'] * 100:+.1f} points")
 
-serve_label = "2nd serve" if decoded["serve_number"] == 2 else "1st serve"
-if decoded["serve_number"] == 2 and decoded["outcome"] != "double fault":
-    serve_label += f" (1st serve fault: {decoded['faults'][0]['error']})"
-
+rally_length = sum(1 for shot in path if not shot["fault"])
 shots_for_animation = []
+rally_number = 0
 for shot in path:
-    title, detail = shot_text(shot, names, hands, decoded["serve_number"])
+    title, detail = shot_text(shot, names, hands)
+    if shot["fault"]:
+        counter = f"{'1ST' if shot['serve_number'] == 1 else '2ND'} SERVE"
+    else:
+        rally_number += 1
+        counter = f"SHOT {rally_number} OF {rally_length}"
     shots_for_animation.append({
         "hitter": shot["hitter"],
         "code": shot["code"],
         "error": shot["error"],
         "approach": shot["approach"],
+        "fault": shot["fault"],
+        "counter": counter,
         "from": list(shot["from"]),
         "to": list(shot["to"]),
         "title": title,
@@ -167,7 +172,6 @@ render_point({
     "names": names,
     "sides": {"server": -1 if server_is_p1 else 1, "returner": 1 if server_is_p1 else -1},
     "score": f"Set {chosen['set_number']} · Sets {chosen['sets']} · Games {chosen['games']} · {chosen['game_score']}",
-    "serve_label": serve_label,
     "shots": shots_for_animation,
     "outcome_banner": banner,
     "winner_banner": f"{winner_name} wins the point · {player} now {after:.0%} to win",

@@ -30,3 +30,16 @@ def test_player_runs_up_to_a_drop_shot():
     drop, reply = path[2], path[3]
     assert abs(drop["to"][1]) < 4
     assert abs(reply["from"][1]) < 5
+
+
+def test_double_fault_shows_both_serves():
+    path = point_path(decode_point("6n", "4d"), server_at_bottom=True, deuce_court=True)
+    assert [shot["serve_number"] for shot in path] == [1, 2]
+    assert all(shot["fault"] for shot in path)
+
+
+def test_first_serve_fault_comes_before_the_rally():
+    path = point_path(decode_point("6d", "4f2b1*"), server_at_bottom=True, deuce_court=True)
+    assert path[0]["fault"] is True
+    assert path[1]["serve_number"] == 2
+    assert len(path) == 4
