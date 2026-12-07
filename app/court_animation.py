@@ -94,6 +94,14 @@ const NET_SHOTS = new Set(["v", "z", "o", "p", "j", "k"]);
 const BACKHAND = new Set(["b", "s", "z", "p", "y", "m", "i", "k"]);
 const DROP_SHOTS = new Set(["u", "y"]);
 const PLAYER_COLORS = ["#f5f5f5", "#ff7f50"];
+function contactHeight(shot) {
+  if (shot.code === "serve") return 2.8;
+  if (shot.code === "o" || shot.code === "p") return 2.7;
+  if (shot.code === "h" || shot.code === "i") return 0.4;
+  if (NET_SHOTS.has(shot.code)) return 1.3;
+  return 1.0;
+}
+function isShort(shot) { return shot.short || DROP_SHOTS.has(shot.code); }
 const FAULT_WORDS = {
   "net": "Into the net", "deep": "Long", "wide": "Wide", "wide and deep": "Long and wide",
   "foot fault": "Foot fault", "time violation": "Time violation", "shank": "Mishit", "unknown": "Missed",
@@ -117,7 +125,7 @@ function addEnding(shot, t) {
   }
   const dx = shot.to[0] - shot.from[0], dy = shot.to[1] - shot.from[1];
   const len = Math.hypot(dx, dy) || 1;
-  const carry = shot.error || DROP_SHOTS.has(shot.code) ? 2.5 : 6;
+  const carry = shot.error || isShort(shot) ? 2.5 : 6;
   const end = [shot.to[0] + dx / len * carry, shot.to[1] + dy / len * carry];
   segments.push({ t0: t, t1: t + 0.7, p0: [...shot.to, 0], p1: [...end, 0.3], apex: 0.9 });
   return t + 0.7;
@@ -130,18 +138,23 @@ function buildTimeline() {
   shots.forEach((shot, i) => {
     contactTimes.push(t);
     const speed = SPEED[key(shot)] || 26;
-    const z0 = shot.code === "serve" ? 2.8 : (NET_SHOTS.has(shot.code) ? 1.3 : 1.0);
+    const z0 = contactHeight(shot);
     const flight = Math.max(0.35, dist(shot.from, shot.to) / speed) * SLOW_MOTION;
-    const landZ = shot.error === "net" ? 0.45 : 0;
-    segments.push({ t0: t, t1: t + flight, p0: [...shot.from, z0], p1: [...shot.to, landZ], apex: APEX[key(shot)] || 1.2 });
+    const next = shots[i + 1];
+    const landZ = shot.volleyed && next ? contactHeight(next) : (shot.error === "net" ? 0.45 : 0);
+    let apex = APEX[key(shot)] || 1.2;
+    if (shot.lofted) apex = 3.6;
+    else if (shot.volleyed) apex = Math.min(apex, 0.8);
+    segments.push({ t0: t, t1: t + flight, p0: [...shot.from, z0], p1: [...shot.to, landZ], apex });
     t += flight;
     shot.landTime = t;
 
-    const next = shots[i + 1];
-    if (next && !shot.fault) {
-      const z1 = NET_SHOTS.has(next.code) ? 1.3 : 1.0;
+    if (next && !shot.fault && shot.volleyed) {
+      // hit out of the air, so there's no bounce before the next shot
+    } else if (next && !shot.fault) {
+      const z1 = contactHeight(next);
       const after = Math.max(0.25, dist(shot.to, next.from) / (speed * 0.55)) * SLOW_MOTION;
-      const bounce = DROP_SHOTS.has(shot.code) ? 0.35 : 0.7;
+      const bounce = isShort(shot) ? 0.35 : 0.7;
       segments.push({ t0: t, t1: t + after, p0: [...shot.to, 0], p1: [...next.from, z1], apex: bounce });
       t += after;
     } else {
@@ -190,11 +203,15 @@ function feetFor(role, shot) {
 
 const tracks = { server: [], returner: [] };
 
+function returnerReady(secondServe) {
+  const right = rightSign("returner");
+  const towardBox = D.deuce_court ? right : -right;
+  return [towardBox * 2.6, SIDE.returner * (secondServe ? 11.9 : 12.7)];
+}
+
 function buildPlayerTracks() {
   tracks.server = [{ t: 0, p: [shots[0].from[0], shots[0].from[1]] }];
-  const firstReturn = shots.find(s => s.hitter === "returner");
-  const startX = firstReturn ? firstReturn.from[0] : shots[shots.length - 1].to[0];
-  tracks.returner = [{ t: 0, p: [startX * 0.9, SIDE.returner * 12.3] }];
+  tracks.returner = [{ t: 0, p: returnerReady(false) }];
 
   shots.forEach((shot, i) => {
     const hitter = shot.hitter;
@@ -207,7 +224,8 @@ function buildPlayerTracks() {
       const returnerNow = tracks[receiver][tracks[receiver].length - 1].p;
       const nextSpot = shots[i + 1] ? [shots[i + 1].from[0], shots[i + 1].from[1]] : serverNow;
       tracks[hitter].push({ t: nextTime, p: nextSpot });
-      tracks[receiver].push({ t: nextTime, p: returnerNow });
+      tracks[receiver].push({ t: shot.landTime + 0.4, p: returnerNow });
+      tracks[receiver].push({ t: nextTime - 0.3, p: returnerReady(true) });
       return;
     }
     if (i > 0) tracks[hitter].push({ t, p: feetFor(hitter, shot) });
@@ -215,7 +233,7 @@ function buildPlayerTracks() {
 
     const nextTime = contactTimes[i + 1] !== undefined ? contactTimes[i + 1] : endTime;
     const contactDepth = Math.abs(shot.from[1]);
-    const atNet = NET_SHOTS.has(shot.code) || shot.approach || contactDepth < 7;
+    const atNet = shot.approach || contactDepth < 7;
     const recoverY = SIDE[hitter] * (atNet ? Math.max(3.5, Math.min(contactDepth, 6)) : 12.4);
     tracks[hitter].push({ t: nextTime, p: [shot.from[0] * 0.35, recoverY] });
 
@@ -305,6 +323,20 @@ function drawNet() {
   line(P(post, 0, 0), P(post, 0, 1.07), "#ccc", 3);
 }
 
+function swingProfile(shot) {
+  const code = shot.code;
+  if (code === "serve") return { overhead: true, zFrom: 1.2, zTo: 2.75, zEnd: 0.8, lift: 0.18, crouch: 0 };
+  if (code === "o" || code === "p") return { overhead: true, zFrom: 1.7, zTo: 2.9, zEnd: 1.0, lift: 0.45, crouch: 0 };
+  if ((code === "v" || code === "z") && shot.short) return { angleFrom: -15, angleTo: 10, zFrom: 1.1, zTo: 1.05, crouch: 0.2, lift: 0 };
+  if (code === "v" || code === "z") return { angleFrom: -25, angleTo: 25, zFrom: 1.15, zTo: 1.25, crouch: 0.15, lift: 0 };
+  if (code === "h" || code === "i") return { angleFrom: -30, angleTo: 40, zFrom: 0.35, zTo: 0.65, crouch: 0.38, lift: 0 };
+  if (code === "j" || code === "k") return { angleFrom: -70, angleTo: 80, zFrom: 1.3, zTo: 1.75, crouch: 0, lift: 0 };
+  if (code === "r" || code === "s") return { angleFrom: -70, angleTo: 50, zFrom: 1.65, zTo: 0.9, crouch: 0.1, lift: 0 };
+  if (code === "u" || code === "y") return { angleFrom: -45, angleTo: 15, zFrom: 1.35, zTo: 1.0, crouch: 0.12, lift: 0 };
+  if (code === "l" || code === "m") return { angleFrom: -60, angleTo: 70, zFrom: 0.6, zTo: 2.1, crouch: 0.15, lift: 0 };
+  return { angleFrom: -70, angleTo: 80, zFrom: 0.9, zTo: 1.5, crouch: 0.05, lift: 0 };
+}
+
 function drawPlayer(role, t) {
   const [x, y] = playerAt(role, t);
   const m = metersToPixels(y);
@@ -313,45 +345,60 @@ function drawPlayer(role, t) {
   const shorts = playerIndex === 0 ? "#1f3b73" : "#2b2b2b";
   const right = rightSign(role);
 
+  const swing = swingFor(role, t);
+  const profile = swing ? swingProfile(swing.shot) : null;
+  const ph = swing ? swing.phase : 0;
+  const bump = swing ? Math.max(0, 1 - Math.abs(ph + 0.15) * 1.3) : 0;
+  const lift = profile ? profile.lift * bump : 0;
+  const crouch = profile ? profile.crouch * Math.max(0, 1 - Math.abs(ph) * 0.8) : 0;
+
   ctx.beginPath();
   const foot = P(x, y, 0);
-  ctx.ellipse(foot[0], foot[1], 0.45 * m, 0.16 * m, 0, 0, Math.PI * 2);
+  const shadowScale = 1 - lift * 0.6;
+  ctx.ellipse(foot[0], foot[1], 0.45 * m * shadowScale, 0.16 * m * shadowScale, 0, 0, Math.PI * 2);
   ctx.fillStyle = "rgba(0,0,0,0.35)";
   ctx.fill();
 
-  const running = Math.sin(t * 14) * 0.12;
-  line(P(x - 0.12, y, 0.9), P(x - 0.15 + running, y, 0), "#e8c9a8", 0.13 * m);
-  line(P(x + 0.12, y, 0.9), P(x + 0.15 - running, y, 0), "#e8c9a8", 0.13 * m);
-  poly([P(x - 0.2, y, 0.95), P(x + 0.2, y, 0.95), P(x + 0.2, y, 0.7), P(x - 0.2, y, 0.7)], shorts);
-  poly([P(x - 0.24, y, 1.48), P(x + 0.24, y, 1.48), P(x + 0.2, y, 0.92), P(x - 0.2, y, 0.92)], shirt);
-  const head = P(x, y, 1.66);
+  const hip = 0.9 - crouch + lift;
+  const running = lift > 0 ? 0 : Math.sin(t * 14) * 0.12;
+  const knee = crouch * 0.6;
+  line(P(x - 0.12, y, hip), P(x - 0.18 - knee + running, y, lift + 0.45 - crouch * 0.5), "#e8c9a8", 0.13 * m);
+  line(P(x - 0.18 - knee + running, y, lift + 0.45 - crouch * 0.5), P(x - 0.15 + running, y, lift), "#e8c9a8", 0.12 * m);
+  line(P(x + 0.12, y, hip), P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), "#e8c9a8", 0.13 * m);
+  line(P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), P(x + 0.15 - running, y, lift), "#e8c9a8", 0.12 * m);
+  poly([P(x - 0.2, y, hip + 0.05), P(x + 0.2, y, hip + 0.05), P(x + 0.2, y, hip - 0.2), P(x - 0.2, y, hip - 0.2)], shorts);
+  poly([P(x - 0.24, y, hip + 0.58), P(x + 0.24, y, hip + 0.58), P(x + 0.2, y, hip + 0.02), P(x - 0.2, y, hip + 0.02)], shirt);
+  const head = P(x, y, hip + 0.76);
   ctx.beginPath();
   ctx.arc(head[0], head[1], 0.13 * m, 0, Math.PI * 2);
   ctx.fillStyle = "#e8c9a8";
   ctx.fill();
 
-  const swing = swingFor(role, t);
-  let side = right, tipX, tipY, tipZ, shoulderX;
-  if (swing && swing.shot.code === "serve") {
-    shoulderX = x + right * 0.22;
-    const ph = swing.phase;
-    tipX = shoulderX + right * 0.1;
+  const shoulderZ = hip + 0.5;
+  let tipX, tipY, tipZ, shoulderX;
+  if (profile && profile.overhead) {
+    const side = swing.shot.code === "p" ? -right : right;
+    shoulderX = x + side * 0.22;
+    tipX = shoulderX + side * 0.1;
     tipY = y;
-    tipZ = ph <= 0 ? lerp(1.2, 2.7, ph + 1) : lerp(2.7, 0.8, ph);
+    tipZ = (ph <= 0 ? lerp(profile.zFrom, profile.zTo, ph + 1) : lerp(profile.zTo, profile.zEnd, ph)) + lift;
+    const otherArm = P(x - side * 0.22, y, shoulderZ);
+    const pointUp = P(x - side * 0.3, y, shoulderZ + (ph < 0 ? 0.7 : 0.2));
+    line(otherArm, pointUp, "#e8c9a8", 0.08 * m);
   } else {
-    if (swing) side = racketSide(role, swing.shot);
+    const side = swing ? racketSide(role, swing.shot) : right;
     shoulderX = x + side * 0.22;
     const forward = -SIDE[role];
-    const small = swing && NET_SHOTS.has(swing.shot.code);
-    const ph = swing ? swing.phase : -0.2;
-    const angle = (small ? lerp(-25, 25, (ph + 1) / 2) : lerp(-70, 80, (ph + 1) / 2)) * Math.PI / 180;
+    const p = profile || { angleFrom: -20, angleTo: -20, zFrom: 1.0, zTo: 1.0 };
+    const u = swing ? (ph + 1) / 2 : 0;
+    const angle = lerp(p.angleFrom, p.angleTo, u) * Math.PI / 180;
     const reach = 0.75;
     tipX = shoulderX + side * reach * Math.cos(angle);
     tipY = y + forward * reach * Math.sin(angle);
-    tipZ = lerp(0.9, 1.5, (ph + 1) / 2);
+    tipZ = lerp(p.zFrom, p.zTo, u) - crouch * 0.5;
   }
-  const shoulder = P(shoulderX, y, 1.4);
-  const hand = P(lerp(shoulderX, tipX, 0.45), lerp(y, tipY, 0.45), lerp(1.4, tipZ, 0.45));
+  const shoulder = P(shoulderX, y, shoulderZ);
+  const hand = P(lerp(shoulderX, tipX, 0.45), lerp(y, tipY, 0.45), lerp(shoulderZ, tipZ, 0.45));
   const tip = P(tipX, tipY, tipZ);
   line(shoulder, hand, "#e8c9a8", 0.09 * m);
   line(hand, tip, "#222", 0.05 * m);
@@ -568,7 +615,7 @@ function drawEndMark(t) {
   if (last.error) {
     markSpot(last, t, "#ff5a5a", last.error === "net" ? "NET" : "OUT");
   } else if (last.ending === "winner" || last.ending === "ace" || last.ending === "unreturnable") {
-    markSpot(last, t, "#3ddc84", { winner: "WINNER", ace: "ACE", unreturnable: "SERVE WINNER" }[last.ending]);
+    markSpot(last, t, "#3ddc84", { winner: "WINNER", ace: "ACE", unreturnable: "SERVICE WINNER" }[last.ending]);
   }
 }
 

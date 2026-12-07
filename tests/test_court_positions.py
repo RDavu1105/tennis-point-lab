@@ -43,3 +43,23 @@ def test_first_serve_fault_comes_before_the_rally():
     assert path[0]["fault"] is True
     assert path[1]["serve_number"] == 2
     assert len(path) == 4
+
+
+def test_drop_volley_lands_short_and_baseline_smash_is_hit_deep():
+    path = point_path(decode_point("6b2z^2*"), server_at_bottom=True, deuce_court=True)
+    assert abs(path[2]["to"][1]) < 4
+    smash = point_path(decode_point("6l1o=2*"), server_at_bottom=True, deuce_court=True)[2]
+    assert abs(smash["from"][1]) > 9
+
+
+def test_ball_goes_straight_to_a_volley_without_bouncing():
+    path = point_path(decode_point("4+b27v1*"), server_at_bottom=True, deuce_court=True)
+    passing_shot, volley = path[1], path[2]
+    assert passing_shot["volleyed"] is True
+    assert passing_shot["to"] == volley["from"]
+
+
+def test_shot_before_an_overhead_is_marked_lofted():
+    path = point_path(decode_point("6f2r2o1*"), server_at_bottom=True, deuce_court=True)
+    assert path[2]["lofted"] is True
+    assert path[2]["volleyed"] is True

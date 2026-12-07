@@ -22,6 +22,9 @@ def new_shot(code, hitter):
         "direction": None,
         "depth": None,
         "approach": False,
+        "position": None,
+        "stop_volley": False,
+        "net_cord": False,
         "error": None,
         "ending": None,
     }
@@ -78,6 +81,16 @@ def parse_rally(text):
                 shot["depth"] = int(char)
         elif char == "+":
             shot["approach"] = True
+        elif char == "-":
+            shot["position"] = "net"
+        elif char == "=":
+            shot["position"] = "baseline"
+        elif char == "^":
+            shot["stop_volley"] = True
+            if shot["code"] in ("v", "z"):
+                shot["shot"] = shot["shot"].replace("volley", "drop volley")
+        elif char == ";":
+            shot["net_cord"] = True
         elif char in ERROR_TYPES:
             shot["error"] = ERROR_TYPES[char]
         elif char == "*":

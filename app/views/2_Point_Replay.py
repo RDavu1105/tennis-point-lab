@@ -21,7 +21,7 @@ ERROR_WORDS = {"net": "net", "deep": "long", "wide": "wide", "wide and deep": "l
                "foot fault": "foot fault", "time violation": "time violation", "shank": "mishit", "unknown": "missed"}
 OUTCOME_BANNERS = {
     "ace": "ACE",
-    "unreturnable": "UNRETURNABLE SERVE",
+    "unreturnable": "SERVICE WINNER",
     "winner": "WINNER",
     "unforced error": "UNFORCED ERROR",
     "forced error": "FORCED ERROR",
@@ -68,7 +68,8 @@ def shot_text(shot, names, hands):
         if shot["approach"]:
             parts.append("serve and volley")
     else:
-        title = f"{hitter} · {shot['shot'].capitalize()}"
+        name = f"lofted {shot['shot']}" if shot.get("lofted") else shot["shot"]
+        title = f"{hitter} · {name.capitalize()}"
         parts = []
         if shot["direction"] == 2:
             parts.append("down the middle")
@@ -79,9 +80,15 @@ def shot_text(shot, names, hands):
             parts.append(DEPTH_WORDS[shot["depth"]])
         if shot["approach"]:
             parts.append("approach shot")
+        if shot.get("position") == "net" and shot["code"] not in ("v", "z", "o", "p", "h", "i", "j", "k"):
+            parts.append("at the net")
+        if shot.get("position") == "baseline" and shot["code"] in ("o", "p", "v", "z"):
+            parts.append("from the baseline")
+        if shot.get("net_cord"):
+            parts.append("off the net cord")
 
     if shot["ending"] in ("winner", "ace", "unreturnable"):
-        parts.append(shot["ending"].upper())
+        parts.append("SERVICE WINNER" if shot["ending"] == "unreturnable" else shot["ending"].upper())
     elif shot["ending"] in ("forced error", "unforced error", "fault"):
         parts.append(shot["ending"] + (f" ({ERROR_WORDS.get(shot['error'], shot['error'])})" if shot["error"] else ""))
     return title, " · ".join(p for p in parts if p)
@@ -205,6 +212,10 @@ for shot in path:
         "error": shot["error"],
         "ending": shot["ending"],
         "approach": shot["approach"],
+        "short": shot["code"] in ("u", "y") or shot.get("stop_volley", False),
+        "position": shot.get("position"),
+        "volleyed": shot.get("volleyed", False),
+        "lofted": shot.get("lofted", False),
         "fault": shot["fault"],
         "counter": counter,
         "from": list(shot["from"]),
@@ -213,10 +224,28 @@ for shot in path:
         "detail": detail,
     })
 
-banner = OUTCOME_BANNERS.get(decoded["outcome"], "POINT OVER")
-last_error = path[-1]["error"]
-if decoded["outcome"] in ("forced error", "unforced error", "double fault") and last_error:
-    banner += f" · {ERROR_WORDS.get(last_error, last_error).upper()}"
+last_shot = path[-1]
+last_error = last_shot["error"]
+last_hitter = last_name(names[last_shot["hitter"]])
+outcome = decoded["outcome"]
+
+if outcome == "winner":
+    banner = f"{last_shot['shot'].upper()} WINNER"
+    point_line = f"{last_hitter} hits a {last_shot['shot']} winner"
+elif outcome in ("forced error", "unforced error"):
+    banner = f"{outcome.upper()}" + (f" · {ERROR_WORDS.get(last_error, last_error).upper()}" if last_error else "")
+    point_line = f"{last_hitter}'s {last_shot['shot']} misses"
+elif outcome in ("ace", "unreturnable"):
+    banner = OUTCOME_BANNERS[outcome]
+    where = SERVE_WORDS.get(last_shot["direction"], "")
+    point_line = f"{last_hitter} serves {where}".strip() + (
+        ", untouched" if outcome == "ace" else ", the return can't come back")
+elif outcome == "double fault":
+    banner = "DOUBLE FAULT" + (f" · {ERROR_WORDS.get(last_error, last_error).upper()}" if last_error else "")
+    point_line = f"{last_hitter} misses both serves"
+else:
+    banner = "POINT OVER"
+    point_line = ""
 
 summary = (
     f"Animated replay of point {chosen['point']}. {names['server']} serves to {names['returner']}. "
@@ -252,7 +281,8 @@ render_point({
     "sides": {"server": -1 if server_is_p1 else 1, "returner": 1 if server_is_p1 else -1},
     "shots": shots_for_animation,
     "outcome_banner": banner,
-    "winner_banner": f"{winner_name} wins the point",
+    "winner_banner": (f"{point_line} · " if point_line else "") + f"{last_name(winner_name)} wins the point",
+    "deuce_court": is_deuce_court(row),
     "chance_line": chance_line,
     "win_before": [p1_before, 1 - p1_before],
     "win_after": [p1_after, 1 - p1_after],

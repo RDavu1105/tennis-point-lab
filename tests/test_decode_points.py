@@ -45,3 +45,13 @@ def test_serve_and_volley_flag():
     point = decode_point("4+b27v1*")
     assert point["shots"][0]["approach"] is True
     assert point["shots"][2]["shot"] == "forehand volley"
+
+
+def test_stop_volley_and_court_position_codes():
+    point = decode_point("6b2z^2*")
+    volley = point["shots"][2]
+    assert volley["stop_volley"] is True
+    assert volley["shot"] == "backhand drop volley"
+    smash = decode_point("6l1o=2*")["shots"][2]
+    assert smash["position"] == "baseline"
+    assert decode_point("6f;1*")["shots"][1]["net_cord"] is True

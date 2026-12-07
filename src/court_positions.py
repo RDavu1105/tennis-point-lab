@@ -6,6 +6,7 @@ NET_SHOTS = {"v", "z", "o", "p", "j", "k"}
 MID_COURT_SHOTS = {"h", "i"}
 DROP_SHOTS = {"u", "y"}
 LOBS = {"l", "m"}
+OVERHEADS = {"o", "p"}
 
 BOUNCE_CARRY = {"serve": 6.0, "u": 1.2, "y": 1.2, "r": 2.5, "s": 2.5, "l": 2.5, "m": 2.5}
 DEFAULT_CARRY = 3.5
@@ -49,7 +50,7 @@ def rally_target(shot, receiver_side, is_return):
     x_by_direction = {1: 2.9 * receiver_right, 2: 0.0, 3: -2.9 * receiver_right}
     x = x_by_direction.get(shot["direction"], 0.0)
 
-    if shot["code"] in DROP_SHOTS:
+    if is_short(shot):
         depth = 2.8
     elif shot["code"] in LOBS:
         depth = 10.8
@@ -68,14 +69,19 @@ def rally_target(shot, receiver_side, is_return):
     return x, y
 
 
+def is_short(shot):
+    return shot["code"] in DROP_SHOTS or shot.get("stop_volley", False)
+
+
 def contact_y(shot, hitter_side, previous_shot, previous_landing_y):
     """How far from the net the player hits the ball, based on where the last ball bounced."""
-    if shot["code"] in NET_SHOTS:
+    position = shot.get("position")
+    if position == "net" or (shot["code"] in NET_SHOTS and position != "baseline"):
         return hitter_side * 3.5
     landing_depth = abs(previous_landing_y)
     if shot["code"] in MID_COURT_SHOTS:
         return hitter_side * min(landing_depth + 0.4, MAX_DEPTH)
-    carry = BOUNCE_CARRY.get(previous_shot["code"], DEFAULT_CARRY)
+    carry = 1.2 if is_short(previous_shot) else BOUNCE_CARRY.get(previous_shot["code"], DEFAULT_CARRY)
     return hitter_side * min(landing_depth + carry, MAX_DEPTH)
 
 
@@ -103,4 +109,12 @@ def point_path(decoded, server_at_bottom, deuce_court):
         hit_from = (previous_landing[0], contact_y(shot, hitter_side, previous, previous_landing[1]))
         landing = rally_target(shot, -hitter_side, is_return=(i == 1))
         path.append({**shot, "from": hit_from, "to": landing, "fault": False})
+
+    for current, following in zip(path, path[1:]):
+        if following["code"] in OVERHEADS and current["code"] not in LOBS and not current["fault"]:
+            current["lofted"] = True
+        hit_in_the_air = following["code"] in NET_SHOTS and following.get("position") != "baseline"
+        if hit_in_the_air and not current["fault"]:
+            current["to"] = (following["from"][0], following["from"][1])
+            current["volleyed"] = True
     return path
