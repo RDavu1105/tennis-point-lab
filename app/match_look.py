@@ -45,12 +45,12 @@ VENUES = [
         "crowd": ["#f4f1ea", "#ece6d8", "#ffffff", "#d8d2c4", "#1f2a44", "#9db7d5", "#3a3a3a", "#c9b79c",
                   "#6b8fb5", "#f4f1ea", "#2b2b2b", "#e8e0cf"],
         "hats": 0.14, "empty_seats": 0.04,
-        "umpire_side": "right", "umpire_x": 7.4, "chair": "#1E6B45", "hood": "#1E6B45",
+        "umpire_side": "right", "umpire_x": 7.4, "chair": "#1E6B45", "hood": "#7E9C8C",
         "umpire_shirt": "#1f2a44", "umpire_pants": "#cbbd9f", "umpire_hair": "#2b1d14",
         "ball_kid": "#2E7D4F", "ball_kid_shorts": "#1E4D33", "ball_kid_cap": "#2E7D4F", "ball_kid_stripes": "#ffffff",
         "net": {"panel": "#C8102E", "posts": "#1E5B3E"},
         "net_kids": [],
-        "chair_kids": [[8.2, 0.95], [8.35, -0.85]],
+        "chair_kids": [[8.45, 1.25], [8.35, -0.85]],
         "back_kids": [[-9.4, 18.9], [8.0, 18.95]],
         # MONTE above CARLO in straight white letters, on the near half only, halfway between the net
         # and the service line, with a gap of about 0.6 m from each doubles line.
@@ -81,11 +81,12 @@ VENUES = [
             # right side: the bench area sits on a darker tarp. Nearest the camera, the player bench with a bag,
             # folded towels and a racket leaning on the front. Behind it, two green coolers with white lids, and
             # behind those, the giant yellow balls on low dark stands.
-            {"type": "tarp", "x0": 10.5, "x1": 11.6, "y0": -2.4, "y1": 2.6, "color": "#1d3a2a"},
-            {"type": "sphere", "x": 10.85, "y": 2.1, "r": 0.31, "color": "#e3e21c", "stand": "#20262b", "stand_w": 0.5, "stand_h": 0.62},
-            {"type": "sphere", "x": 11.0, "y": 0.5, "r": 0.31, "color": "#e3e21c", "stand": "#20262b", "stand_w": 0.5, "stand_h": 0.3},
-            {"type": "cooler", "x": 10.0, "y": 1.3, "color": "#1E6B45", "lid": "#f2f2f2"},
-            {"type": "cooler", "x": 10.1, "y": -0.1, "color": "#1E6B45", "lid": "#f2f2f2"},
+            {"type": "sphere", "x": 10.85, "y": 2.0, "r": 0.33, "color": "#e3e21c", "seam": True,
+             "post": "#2F5A48", "post_r": 0.24, "stand_h": 0.8},
+            {"type": "sphere", "x": 11.0, "y": 0.6, "r": 0.33, "color": "#e3e21c", "seam": True,
+             "post": "#2F5A48", "post_r": 0.24, "stand_h": 0.8},
+            {"type": "cooler", "x": 10.0, "y": 1.4, "color": "#1E5B3E", "lid": "#2C3B36"},
+            {"type": "cooler", "x": 10.15, "y": 0.0, "color": "#1E5B3E", "lid": "#2C3B36"},
             {"type": "bench", "x": 9.0, "y": -3.7, "length": 1.4, "color": "#1E6B45", "bag": "#1f2a44", "towel": "#ffffff",
              "racket": {"racket_frame": "#1a1a1a", "racket_accent": "#f2f2f2", "strings": "#c8c8c8", "grip": "#ffffff"}},
             # right walkway: officials seated in suits, and the second checkered ball on its box

@@ -665,6 +665,26 @@ function sphere(x, y, z, r, color, checker) {
 // A person around the court. Options:
 //   pose: "stand" | "sit" | "kneel"   facing: direction they look along x (-1 = toward the left, 1 = right)
 //   hair, cap (color), headphones, skin, z (height of what they stand or sit on), stripes (shoulder stripes)
+// Soft shadow on the ground under an object (overcast day, so it's faint and close).
+function groundShadow(x, y, w, d) {
+  const c = P(x + 0.05, y + 0.05, 0), m = metersToPixels(y);
+  ctx.beginPath(); ctx.ellipse(c[0], c[1], (w / 2 + 0.12) * m, (d / 2 + 0.08) * m * 0.45, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(40, 20, 10, 0.22)"; ctx.fill();
+}
+
+// A round post, like the ones the giant tennis balls sit on.
+function roundPost(x, y, r, h, color) {
+  const m = metersToPixels(y);
+  const left = P(x - r, y, 0), right = P(x + r, y, 0), topL = P(x - r, y, h);
+  const g = ctx.createLinearGradient(left[0], 0, right[0], 0);
+  g.addColorStop(0, shade(color, -0.08)); g.addColorStop(0.4, shade(color, 0.1)); g.addColorStop(1, shade(color, -0.14));
+  ctx.fillStyle = g;
+  ctx.fillRect(left[0], topL[1], right[0] - left[0], left[1] - topL[1]);
+  const top = P(x, y, h);
+  ctx.beginPath(); ctx.ellipse(top[0], top[1], r * m, r * m * 0.35, 0, 0, Math.PI * 2); ctx.fillStyle = shade(color, 0.12); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(left[0] + (right[0] - left[0]) / 2, left[1], r * m, r * m * 0.35, 0, 0, Math.PI); ctx.fillStyle = g; ctx.fill();
+}
+
 function person(x, y, shirt, pants, opts = {}) {
   const m = metersToPixels(y);
   const z0 = opts.z || 0, pose = opts.pose || (opts.seated ? "sit" : "stand");
@@ -734,15 +754,29 @@ function tvCamera(x, y, kit, z = 0, aim = [0, 0]) {
 
 function drawProps(outside) {
   for (const p of (VENUE.props || []).filter(p => !!p.outside === outside).sort((a, b) => (b.y || 0) - (a.y || 0))) {
+    if (["box", "cooler", "bench", "table"].includes(p.type) && !p.z) groundShadow(p.x, p.y, p.w || 0.7, p.d || p.length || 0.7);
+    if (p.type === "sphere" && p.post) groundShadow(p.x, p.y, 0.5, 0.5);
     if (p.type === "box") box(p.x, p.y, p.w, p.d, p.h, p.color, p.z || 0);
     else if (p.type === "tarp") poly([P(p.x0, p.y0, 0.01), P(p.x1, p.y0, 0.01), P(p.x1, p.y1, 0.01), P(p.x0, p.y1, 0.01)], p.color);
     else if (p.type === "table") { box(p.x, p.y, p.w || 1.2, p.d || 0.7, 0.75, p.color || "#c0182a"); }
     else if (p.type === "sphere") {
-      if (p.stand) box(p.x, p.y, p.stand_w || p.r * 2.4, p.stand_w || p.r * 2.4, p.stand_h || 0.5, p.stand);
-      sphere(p.x, p.y, (p.stand_h || 0) + p.r, p.r, p.color, p.checker);
+      if (p.post) roundPost(p.x, p.y, p.post_r || 0.24, p.stand_h, p.post);
+      else if (p.stand) box(p.x, p.y, p.stand_w || p.r * 2.4, p.stand_w || p.r * 2.4, p.stand_h || 0.5, p.stand);
+      sphere(p.x, p.y, (p.stand_h || 0) + p.r * 0.92, p.r, p.color, p.checker);
+      if (p.seam) {
+        // the curved seam of a tennis ball
+        const c = P(p.x, p.y, (p.stand_h || 0) + p.r * 0.92), rp = p.r * metersToPixels(p.y);
+        ctx.save(); ctx.beginPath(); ctx.arc(c[0], c[1], rp, 0, Math.PI * 2); ctx.clip();
+        ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = Math.max(1, rp * 0.08);
+        ctx.beginPath(); ctx.arc(c[0] - rp * 1.05, c[1], rp * 0.75, -0.9, 0.9); ctx.stroke();
+        ctx.beginPath(); ctx.arc(c[0] + rp * 1.05, c[1], rp * 0.75, Math.PI - 0.9, Math.PI + 0.9); ctx.stroke();
+        ctx.restore();
+      }
     } else if (p.type === "cooler") {
-      box(p.x, p.y, p.w || 0.65, p.d || 0.55, 0.7, p.color || "#1E6B45");
-      box(p.x, p.y, (p.w || 0.65) + 0.04, (p.d || 0.55) + 0.04, 0.08, p.lid || "#f2f2f2", 0.7);
+      const w = p.w || 0.7, d = p.d || 0.6, h = p.h || 0.8;
+      box(p.x, p.y, w, d, h, p.color || "#1E6B45");
+      box(p.x, p.y, w + 0.04, d + 0.04, 0.1, p.lid || "#2C3B36", h);
+      line(P(p.x - w / 2, p.y - d / 2 - 0.02, h - 0.05), P(p.x + w / 2, p.y - d / 2 - 0.02, h - 0.05), p.band || "#f2f2f2", Math.max(1, 0.05 * metersToPixels(p.y)));
     } else if (p.type === "standing") person(p.x, p.y, p.shirt, p.pants || "#1b1b1b", { hair: p.hair, cap: p.cap, stripes: p.stripes, shoes: p.shoes });
     else if (p.type === "camera") { box(p.x, p.y, 1.4, 1.4, 1.1, "#2b2b2b"); tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" }, 1.1, p.aim); }
     else if (p.type === "tv_camera") tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" }, 0, p.aim);
@@ -796,38 +830,44 @@ function drawOfficials() {
   const chair = VENUE.chair || "#2b2b2b";
   const m0 = metersToPixels(0);
   const seatZ = 1.85;
-  // back legs
-  for (const dy of [-0.3, 0.35]) line(P(x + side * 0.3, dy, 0), P(x + side * 0.2, dy, seatZ), shade(chair, -0.15), Math.max(1.5, 0.06 * m0));
-  // ladder on the court side, leaning in toward the seat
-  const bottom = x - side * 0.75, upper = x - side * 0.25;
-  for (const dy of [-0.38, 0.12]) line(P(bottom, dy, 0), P(upper, dy, seatZ), chair, Math.max(1.5, 0.05 * m0));
-  for (let k = 1; k <= 5; k++) {
-    const u = k / 6, lx = lerp(bottom, upper, u);
-    line(P(lx, -0.38, seatZ * u), P(lx, 0.12, seatZ * u), chair, Math.max(1, 0.035 * m0));
-  }
-  // seat platform and hood
-  box(x, 0, 0.8, 0.85, 0.1, chair, seatZ);
-  line(P(x + side * 0.38, 0.3, seatZ), P(x + side * 0.38, 0.3, seatZ + 1.5), shade(chair, -0.2), Math.max(1.5, 0.04 * m0));
-  // umpire, facing the court
-  person(x + side * 0.08, 0.0, VENUE.umpire_shirt || "#1f2a44", VENUE.umpire_pants || "#c9b99a",
-         { z: seatZ + 0.1, pose: "sit", facing: -side, hair: VENUE.umpire_hair || "#2b1d14", shoes: "#1b1b1b" });
-  const hood = VENUE.hood || chair;
-  poly([P(x - side * 0.25, -0.55, seatZ + 1.45), P(x + side * 0.5, -0.55, seatZ + 1.55), P(x + side * 0.5, 0.5, seatZ + 1.55), P(x - side * 0.25, 0.5, seatZ + 1.45)],
-       hood, "rgba(255,255,255,0.35)", 1);
-  poly([P(x - side * 0.25, -0.55, seatZ + 1.45), P(x - side * 0.25, 0.5, seatZ + 1.45), P(x - side * 0.25, 0.5, seatZ + 1.3), P(x - side * 0.25, -0.55, seatZ + 1.3)], shade(hood, -0.12));
-  // tall front panel facing the camera (a sponsor panel on the real chair, left plain)
-  const fy = -0.45;
-  poly([P(x - side * 0.05, fy, 0.25), P(x + side * 0.45, fy, 0.25), P(x + side * 0.45, fy, seatZ + 0.05), P(x - side * 0.05, fy, seatZ + 0.05)],
-       shade(chair, -0.04), "rgba(255,255,255,0.75)", 1.2);
-
   const kid = VENUE.ball_kid || "#1f2a44";
   const kidOpts = { cap: VENUE.ball_kid_cap, stripes: VENUE.ball_kid_stripes, hair: "#3a2a1c" };
+  const chairKids = (VENUE.chair_kids || []).map(([kx, ky]) => [side * kx, ky]);
+  // ball kids farther from the camera than the chair go first, so the chair is drawn in front of them
+  for (const [kx, ky] of chairKids.filter(k => k[1] > 0.5)) person(kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, pose: "kneel", facing: -side });
+
+  groundShadow(x, 0, 1.1, 1.0);
+  // back legs and the two poles holding the hood
+  for (const dy of [-0.3, 0.35]) line(P(x + side * 0.3, dy, 0), P(x + side * 0.2, dy, seatZ), shade(chair, -0.15), Math.max(1.5, 0.06 * m0));
+  for (const dy of [-0.35, 0.35]) line(P(x + side * 0.36, dy, seatZ), P(x + side * 0.36, dy, seatZ + 1.5), shade(chair, -0.2), Math.max(1.2, 0.03 * m0));
+  // ladder up the court side, with wide green steps
+  const bottom = x - side * 0.75, upper = x - side * 0.25;
+  for (const dy of [-0.4, 0.14]) line(P(bottom, dy, 0), P(upper, dy, seatZ), chair, Math.max(1.5, 0.05 * m0));
+  for (let k = 1; k <= 5; k++) {
+    const u = k / 6, lx = lerp(bottom, upper, u);
+    poly([P(lx - side * 0.09, -0.4, seatZ * u), P(lx + side * 0.09, -0.4, seatZ * u), P(lx + side * 0.09, 0.14, seatZ * u), P(lx - side * 0.09, 0.14, seatZ * u)], shade(chair, 0.08));
+  }
+  box(x, 0, 0.8, 0.85, 0.1, chair, seatZ);
+  // the umpire, facing the court, with a small screen on an arm in front
+  person(x + side * 0.08, 0.0, VENUE.umpire_shirt || "#1f2a44", VENUE.umpire_pants || "#c9b99a",
+         { z: seatZ + 0.1, pose: "sit", facing: -side, hair: VENUE.umpire_hair || "#2b1d14", shoes: "#1b1b1b" });
+  line(P(x - side * 0.15, -0.2, seatZ + 0.1), P(x - side * 0.4, -0.2, seatZ + 0.55), "#333", Math.max(1, 0.02 * m0));
+  box(x - side * 0.42, -0.2, 0.06, 0.3, 0.22, "#222", seatZ + 0.5);
+  // thin, light canopy over the seat
+  const hood = VENUE.hood || chair;
+  poly([P(x - side * 0.3, -0.55, seatZ + 1.45), P(x + side * 0.45, -0.55, seatZ + 1.55), P(x + side * 0.45, 0.5, seatZ + 1.55), P(x - side * 0.3, 0.5, seatZ + 1.45)],
+       hood, "rgba(255,255,255,0.45)", 1);
+  line(P(x - side * 0.3, -0.55, seatZ + 1.45), P(x - side * 0.3, 0.5, seatZ + 1.45), shade(hood, -0.2), Math.max(1.5, 0.04 * m0));
+  // tall front panel facing the camera (a sponsor panel on the real chair, left plain)
+  const fy = -0.45;
+  poly([P(x - side * 0.05, fy, 0.2), P(x + side * 0.45, fy, 0.2), P(x + side * 0.45, fy, seatZ + 0.05), P(x - side * 0.05, fy, seatZ + 0.05)],
+       shade(chair, -0.04), "rgba(255,255,255,0.75)", 1.2);
+
+  for (const [kx, ky] of chairKids.filter(k => k[1] <= 0.5)) person(kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, pose: "kneel", facing: -side });
   for (const [kx, ky] of VENUE.net_kids || [[-6.8, 1.6], [6.8, -1.6]]) person(kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, pose: "kneel" });
-  for (const [kx, ky] of VENUE.chair_kids || []) person(side * kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, pose: "kneel", facing: -side });
   for (const [kx, ky] of VENUE.back_kids || [[-7.4, WALL_Y - 1.1], [7.4, WALL_Y - 1.1]]) person(kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, facing: kx > 0 ? -1 : 1 });
 }
 
-// Writing painted flat on the court. Scaled to the real width, straight upright letters.
 // Writing painted flat on the court: upright letters (never slanted), each line stretched to the same
 // width so the first and last letters of every line line up, like MONTE over CARLO.
 function groundText(lines, cx, cy, width, color, stretch = 1, gap = 0.18) {
@@ -846,12 +886,15 @@ function groundText(lines, cx, cy, width, color, stretch = 1, gap = 0.18) {
   const cap = 0.72 * size;                       // height of a capital letter
   const block = lines.length * cap + (lines.length - 1) * gap * cap;
   lines.forEach((text, i) => {
-    const w = ctx.measureText(text).width;
+    // Use the painted edges of the letters (not the font's spacing box), so the M and the C line up exactly.
+    const box = ctx.measureText(text);
+    const inkLeft = box.actualBoundingBoxLeft || 0;
+    const ink = (box.actualBoundingBoxRight || box.width) + inkLeft;
     const baseline = -block / 2 + cap + i * cap * (1 + gap);
     ctx.save();
     ctx.translate(-width / 2, baseline);
-    ctx.scale(width / w, 1);
-    ctx.fillText(text, 0, 0);
+    ctx.scale(width / ink, 1);
+    ctx.fillText(text, inkLeft, 0);
     ctx.restore();
   });
   ctx.restore();
