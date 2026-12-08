@@ -717,13 +717,19 @@ function person(x, y, shirt, pants, opts = {}) {
 }
 
 // A broadcast camera on a tripod with its operator (cap and headphones), pointing at the court.
-function tvCamera(x, y, kit, z = 0) {
-  const face = x > 0 ? -1 : 1;
+// A broadcast camera on a tripod with its operator (cap and headphones). By default it points at the
+// middle of the court; a prop can aim it somewhere else with aim: [x, y].
+function tvCamera(x, y, kit, z = 0, aim = [0, 0]) {
   const m = metersToPixels(y);
-  for (const [dx, dy] of [[-0.3, -0.25], [0.3, -0.25], [0, 0.3]]) line(P(x + face * 0.5, y, z + 1.1), P(x + face * 0.5 + dx, y + dy, z), "#7d8288", 0.04 * m);
-  box(x + face * 0.55, y, 0.75, 0.35, 0.35, "#5f656c", z + 1.1);
-  line(P(x + face * 0.9, y, z + 1.28), P(x + face * 1.25, y - 0.05, z + 1.3), "#3a3d41", 0.18 * m);
-  person(x - face * 0.1, y + 0.15, kit.shirt, kit.pants, { z, cap: kit.cap, headphones: true, hair: "#3a2a1c", facing: face });
+  let ux = aim[0] - x, uy = aim[1] - y;
+  const len = Math.hypot(ux, uy) || 1; ux /= len; uy /= len;
+  const head = [x + ux * 0.45, y + uy * 0.45];
+  for (const [dx, dy] of [[-0.3, -0.2], [0.3, -0.2], [0, 0.32]]) line(P(head[0], head[1], z + 1.1), P(head[0] + dx, head[1] + dy, z), "#7d8288", 0.04 * m);
+  // camera body and lens, pointing along the aim
+  line(P(head[0] - ux * 0.3, head[1] - uy * 0.3, z + 1.28), P(head[0] + ux * 0.35, head[1] + uy * 0.35, z + 1.28), "#5f656c", 0.3 * m);
+  line(P(head[0] + ux * 0.35, head[1] + uy * 0.35, z + 1.28), P(head[0] + ux * 0.75, head[1] + uy * 0.75, z + 1.27), "#2f3236", 0.16 * m);
+  person(x - ux * 0.15, y - uy * 0.15, kit.shirt, kit.pants,
+         { z, cap: kit.cap, headphones: true, hair: "#3a2a1c", facing: Math.sign(ux) || 1 });
 }
 
 function drawProps(outside) {
@@ -738,8 +744,8 @@ function drawProps(outside) {
       box(p.x, p.y, p.w || 0.65, p.d || 0.55, 0.7, p.color || "#1E6B45");
       box(p.x, p.y, (p.w || 0.65) + 0.04, (p.d || 0.55) + 0.04, 0.08, p.lid || "#f2f2f2", 0.7);
     } else if (p.type === "standing") person(p.x, p.y, p.shirt, p.pants || "#1b1b1b", { hair: p.hair, cap: p.cap, stripes: p.stripes, shoes: p.shoes });
-    else if (p.type === "camera") { box(p.x, p.y, 1.4, 1.4, 1.1, "#2b2b2b"); tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" }, 1.1); }
-    else if (p.type === "tv_camera") tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" });
+    else if (p.type === "camera") { box(p.x, p.y, 1.4, 1.4, 1.1, "#2b2b2b"); tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" }, 1.1, p.aim); }
+    else if (p.type === "tv_camera") tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" }, 0, p.aim);
     else if (p.type === "photographers") {
       for (let y = p.from, i = 0; y <= p.to; y += 0.7, i++) {
         const face = p.x > 0 ? -1 : 1, px = p.x + (seeded(i + 4.4) - 0.5) * 0.35;
@@ -762,20 +768,21 @@ function drawProps(outside) {
       ctx.save(); ctx.font = `800 ${Math.max(6, 0.36 * dm)}px -apple-system, Helvetica, Arial`; ctx.textAlign = "center";
       ctx.fillStyle = "#d9a520"; ctx.fillText(p.text || "--:--", digits[0], digits[1]); ctx.restore();
     } else if (p.type === "bench") {
-      // player bench seen from the front: seat, back, a tennis bag lying on it, folded towels, a racket leaning on the front
-      const len = p.length || 1.5, x = p.x, y = p.y;
-      box(x, y + 0.25, len, 0.12, 0.95, shade(p.color || "#1E6B45", -0.05));
-      box(x, y, len, 0.55, 0.45, p.color || "#1E6B45");
-      line(P(x - len / 2 + 0.05, y - 0.28, 0.45), P(x + len / 2 - 0.05, y - 0.28, 0.45), "rgba(255,255,255,0.3)", 1);
+      // player bench running parallel to the sidelines, facing the court: seat, backrest on the outer side,
+      // a tennis bag lying on it, folded towels, and a racket leaning on the square end facing the camera
+      const len = p.length || 1.4, x = p.x, y = p.y, out = x > 0 ? 1 : -1, color = p.color || "#1E6B45";
+      box(x + out * 0.26, y, 0.12, len, 0.95, shade(color, -0.06));
+      box(x, y, 0.55, len, 0.45, color);
+      line(P(x - out * 0.27, y - len / 2, 0.45), P(x - out * 0.27, y + len / 2, 0.45), "rgba(255,255,255,0.3)", 1);
       if (p.bag) {
-        box(x + 0.15, y + 0.02, 0.95, 0.34, 0.3, p.bag, 0.45);
-        line(P(x - 0.3, y - 0.15, 0.62), P(x + 0.6, y - 0.15, 0.62), shade(p.bag, 0.25), Math.max(1, 0.02 * metersToPixels(y)));
+        box(x, y + 0.2, 0.34, 0.95, 0.3, p.bag, 0.45);
+        line(P(x - out * 0.17, y - 0.25, 0.62), P(x - out * 0.17, y + 0.65, 0.62), shade(p.bag, 0.25), Math.max(1, 0.02 * metersToPixels(y)));
       }
-      if (p.towel) for (let k = 0; k < 3; k++) box(x - len / 2 + 0.3, y, 0.36, 0.28, 0.035, p.towel, 0.45 + k * 0.04);
+      if (p.towel) for (let k = 0; k < 3; k++) box(x, y - len / 2 + 0.25, 0.32, 0.3, 0.035, p.towel, 0.45 + k * 0.04);
       if (p.racket) {
-        const base = [x + 0.35, y - 0.33];
-        drawRacket(P(base[0], base[1], 0.02), P(base[0] + 0.03, base[1] - 0.02, 0.22), P(base[0] + 0.06, base[1] - 0.04, 0.47),
-                   P(base[0] + 0.08, base[1] - 0.05, 0.62), metersToPixels(y), p.racket);
+        const end = y - len / 2;
+        drawRacket(P(x - 0.05, end - 0.32, 0.02), P(x - 0.04, end - 0.24, 0.24), P(x - 0.02, end - 0.12, 0.5),
+                   P(x - 0.01, end - 0.04, 0.68), metersToPixels(end), p.racket);
       }
     }
   }
@@ -821,27 +828,38 @@ function drawOfficials() {
 }
 
 // Writing painted flat on the court. Scaled to the real width, straight upright letters.
-function groundText(lines, cx, cy, width, color, stretch = 1) {
+// Writing painted flat on the court: upright letters (never slanted), each line stretched to the same
+// width so the first and last letters of every line line up, like MONTE over CARLO.
+function groundText(lines, cx, cy, width, color, stretch = 1, gap = 0.18) {
   const c = P(cx, cy, 0);
   const m = metersToPixels(cy);
   const squash = (P(cx, cy - 0.5, 0)[1] - P(cx, cy + 0.5, 0)[1]) / m;
+  const font = size => `normal 900 ${size}px "Arial Black", "Helvetica Neue", Helvetica, Arial, sans-serif`;
   ctx.save();
   ctx.translate(c[0], c[1]);
-  ctx.font = "900 1px -apple-system, Helvetica, Arial";
-  const widest = Math.max(...lines.map(t => ctx.measureText(t).width));
-  const size = width / widest;
   ctx.scale(m, m * squash * stretch);
-  ctx.font = `900 ${size}px -apple-system, Helvetica, Arial`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
+  const size = 1;
+  ctx.font = font(size);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
   ctx.fillStyle = color;
-  lines.forEach((text, i) => ctx.fillText(text, 0, (i - (lines.length - 1) / 2) * size * 1.05));
+  const cap = 0.72 * size;                       // height of a capital letter
+  const block = lines.length * cap + (lines.length - 1) * gap * cap;
+  lines.forEach((text, i) => {
+    const w = ctx.measureText(text).width;
+    const baseline = -block / 2 + cap + i * cap * (1 + gap);
+    ctx.save();
+    ctx.translate(-width / 2, baseline);
+    ctx.scale(width / w, 1);
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  });
   ctx.restore();
 }
 
 function drawCourtText() {
   for (const item of VENUE.court_text || []) {
-    for (const [x, y] of item.spots || []) groundText(item.lines, x, y, item.width || 1.7, item.color || "#ffffff", item.stretch || 1);
+    for (const [x, y] of item.spots || []) groundText(item.lines, x, y, item.width || 1.7, item.color || "#ffffff", item.stretch || 1, item.gap ?? 0.18);
   }
 }
 
@@ -1533,11 +1551,10 @@ function drawOverlay(t) {
     drawWinBar(10, 92, W - 20, t);
     if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], 10, 128, W - 20);
   } else if (D.venue && D.venue.frame) {
-    // TV layout: scoreboard in the bottom left over the near crowd, like the broadcast, so the back wall,
-    // the clock and the ball kids stay visible.
-    drawScoreboard(14, H - 136, 360, t);
-    drawWinBar(14, H - 50, 360, t);
-    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], W - 394, H - 82, 380);
+    // Scoreboard top left over the stands, shot card bottom right over the near crowd: neither covers the court.
+    drawScoreboard(12, 10, 290, t);
+    drawWinBar(12, 96, 290, t);
+    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], W - 322, H - 78, 310);
   } else {
     drawScoreboard(14, 14, 360, t);
     drawWinBar(14, 100, 360, t);

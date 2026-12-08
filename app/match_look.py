@@ -50,11 +50,11 @@ VENUES = [
         "ball_kid": "#2E7D4F", "ball_kid_shorts": "#1E4D33", "ball_kid_cap": "#2E7D4F", "ball_kid_stripes": "#ffffff",
         "net": {"panel": "#C8102E", "posts": "#1E5B3E"},
         "net_kids": [],
-        "chair_kids": [[8.15, 0.25], [8.35, -0.85]],
+        "chair_kids": [[8.2, 0.95], [8.35, -0.85]],
         "back_kids": [[-9.4, 18.9], [8.0, 18.95]],
         # MONTE above CARLO in straight white letters, on the near half only, halfway between the net
         # and the service line, with a gap of about 0.6 m from each doubles line.
-        "court_text": [{"lines": ["MONTE", "CARLO"], "spots": [[-6.95, -3.6], [6.95, -3.6]], "width": 1.7, "stretch": 1.6,
+        "court_text": [{"lines": ["MONTE", "CARLO"], "spots": [[-6.95, -3.6], [6.95, -3.6]], "width": 1.7, "stretch": 0.85, "gap": 0.2,
                         "color": "rgba(255,250,240,0.93)"}],
         "props": [
             # left side: green box beside the net, small dark boxes on the clay
@@ -82,11 +82,11 @@ VENUES = [
             # folded towels and a racket leaning on the front. Behind it, two green coolers with white lids, and
             # behind those, the giant yellow balls on low dark stands.
             {"type": "tarp", "x0": 10.5, "x1": 11.6, "y0": -2.4, "y1": 2.6, "color": "#1d3a2a"},
-            {"type": "sphere", "x": 10.9, "y": 1.9, "r": 0.31, "color": "#e3e21c", "stand": "#20262b", "stand_w": 0.5, "stand_h": 0.3},
+            {"type": "sphere", "x": 10.85, "y": 2.1, "r": 0.31, "color": "#e3e21c", "stand": "#20262b", "stand_w": 0.5, "stand_h": 0.62},
             {"type": "sphere", "x": 11.0, "y": 0.5, "r": 0.31, "color": "#e3e21c", "stand": "#20262b", "stand_w": 0.5, "stand_h": 0.3},
             {"type": "cooler", "x": 10.0, "y": 1.3, "color": "#1E6B45", "lid": "#f2f2f2"},
             {"type": "cooler", "x": 10.1, "y": -0.1, "color": "#1E6B45", "lid": "#f2f2f2"},
-            {"type": "bench", "x": 8.8, "y": -3.7, "length": 1.4, "color": "#1E6B45", "bag": "#1f2a44", "towel": "#ffffff",
+            {"type": "bench", "x": 9.0, "y": -3.7, "length": 1.4, "color": "#1E6B45", "bag": "#1f2a44", "towel": "#ffffff",
              "racket": {"racket_frame": "#1a1a1a", "racket_accent": "#f2f2f2", "strings": "#c8c8c8", "grip": "#ffffff"}},
             # right walkway: officials seated in suits, and the second checkered ball on its box
             {"type": "standing", "x": 11.6, "y": 4.3, "shirt": "#22262e", "pants": "#22262e", "hair": "#6b6b6b", "outside": True},
