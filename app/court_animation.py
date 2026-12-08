@@ -27,7 +27,7 @@ const D = __DATA__;
 
 const canvas = document.getElementById("court");
 canvas.setAttribute("aria-label", D.summary || "Animated tennis point replay");
-const ctx = canvas.getContext("2d");
+let ctx = canvas.getContext("2d");
 const CANVAS_HEIGHT = __HEIGHT__;
 let W = 0, H = CANVAS_HEIGHT;
 
@@ -39,6 +39,8 @@ function resize() {
   canvas.style.height = H + "px";
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   fitCamera();
+  staticLayer = null;
+  frontLayer = null;
 }
 
 // ---------- Camera: a simple broadcast-style perspective ----------
@@ -61,8 +63,22 @@ function overlayHeight() {
 }
 
 function fitCamera() {
+  // A venue measured from a TV screenshot can give the exact frame: the top and bottom of the TV picture
+  // in camera units, and the picture's 16:9 shape.
+  const frame = D.venue && D.venue.frame;
+  if (frame) {
+    H = Math.min(CANVAS_HEIGHT, Math.round(W * 9 / 16));
+    canvas.height = H * (window.devicePixelRatio || 1);
+    canvas.style.height = H + "px";
+    ctx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0);
+    view.scale = H / (frame.bottom - frame.top);
+    view.offX = W / 2;
+    view.offY = -frame.top * view.scale;
+    return;
+  }
   const pts = [];
-  for (const x of [-7, 7]) for (const y of [-14, 13.5]) for (const z of [0, 2.4]) pts.push(raw(x, y, z));
+  const nearY = (D.venue && D.venue.view_near) || -14;
+  for (const x of [-7, 7]) for (const y of [nearY, 13.5]) for (const z of [0, 2.4]) pts.push(raw(x, y, z));
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const pad = 16;
@@ -439,178 +455,472 @@ function line(a, b, color = "white", width = 2) {
   ctx.stroke();
 }
 
-function drawCourt() {
-  ctx.fillStyle = (D.venue && D.venue.wall) || "#1b1f24";
-  ctx.fillRect(0, 0, W, H);
-  drawStadium();
-  poly([P(-WALL_X, -WALL_Y), P(WALL_X, -WALL_Y), P(WALL_X, WALL_Y), P(-WALL_X, WALL_Y)], D.surround_color);
-  poly([P(-5.485, -11.885), P(5.485, -11.885), P(5.485, 11.885), P(-5.485, 11.885)], D.surface_color);
+// ---------- Stadium, court and net ----------
+// Everything that never moves (stands, fans, walls, court, props) is drawn once into a hidden layer
+// and copied onto the screen each frame, so a full crowd doesn't slow the replay down.
+const VENUE = D.venue || {};
+const WALL_X = VENUE.wall_x || 9.2, WALL_Y = VENUE.wall_y || 15;
+const WALK = VENUE.walkway || 1.8;          // space between the court walls and the first row of seats
+const CROWD = VENUE.crowd || ["#f2f2f2", "#1f2a44", "#c0392b", "#2d6a4f", "#e9c46a", "#264653", "#8d99ae", "#f4a261", "#3a3a3a"];
+const SKIN = ["#e8c9a8", "#d9b08c", "#c99a74", "#8d5a3b", "#f1d3b8"];
+const HAIR = ["#2b1d14", "#4a3020", "#6b4a2b", "#a07a4a", "#d8c08a", "#8a8a8a", "#cfcfcf", "#1a1a1a"];
+const SEAT = VENUE.seat || "#2E5A43";
+function seeded(n) { const v = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); }
 
-  const L = 11.885, S = 4.115, Dd = 5.485, SV = 6.4;
-  const w = 2;
-  line(P(-Dd, -L), P(Dd, -L), "white", w); line(P(-Dd, L), P(Dd, L), "white", w);
-  line(P(-Dd, -L), P(-Dd, L), "white", w); line(P(Dd, -L), P(Dd, L), "white", w);
-  line(P(-S, -L), P(-S, L), "white", w); line(P(S, -L), P(S, L), "white", w);
-  line(P(-S, -SV), P(S, -SV), "white", w); line(P(-S, SV), P(S, SV), "white", w);
-  line(P(0, -SV), P(0, SV), "white", w);
-  line(P(0, -L), P(0, -L + 0.25), "white", w); line(P(0, L), P(0, L - 0.25), "white", w);
-  drawCourtText();
-  drawOfficials();
+function makeFan(n, x, y, z, facing) {
+  return { x, y, z, facing,
+           empty: seeded(n) < (VENUE.empty_seats || 0.06),
+           shirt: CROWD[Math.floor(seeded(n + 0.21) * CROWD.length)],
+           skin: SKIN[Math.floor(seeded(n + 0.37) * SKIN.length)],
+           hair: HAIR[Math.floor(seeded(n + 0.53) * HAIR.length)],
+           hat: seeded(n + 0.71) < (VENUE.hats || 0.12),
+           glasses: seeded(n + 0.83) < 0.3,
+           lean: (seeded(n + 0.91) - 0.5) * 0.08 };
 }
 
-// ---------- Stadium ----------
-const VENUE = D.venue || {};
-// How far the walls are from the center of the court: the space players can run into.
-const WALL_X = VENUE.wall_x || 9.2, WALL_Y = VENUE.wall_y || 15;
-const CROWD = VENUE.crowd || null;
-function seeded(n) { const v = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); }
-const CROWD_COLORS = ["#f2f2f2", "#1f2a44", "#c0392b", "#2d6a4f", "#e9c46a", "#264653", "#8d99ae", "#f4a261", "#3a3a3a"];
-const SKIN = ["#e8c9a8", "#c99a74", "#8d5a3b", "#f1d3b8"];
-const crowd = [];
-(function buildCrowd() {
-  const tiers = VENUE.scenery === "sea" ? 8 : 13;
+const STANDS = { far: [], left: [], right: [], near: [] };
+(function buildStands() {
   let n = 0;
-  for (let k = 0; k < tiers; k++) {
-    const yRow = WALL_Y + 1 + k * 0.8, zRow = 1.5 + k * 0.6, half = WALL_X + 4 + k * 0.7;
-    for (let x = -half; x <= half; x += 0.55) {
-      n++;
-      if (seeded(n) < 0.12) continue;  // a few empty seats
-      crowd.push({ x: x + (seeded(n + 0.5) - 0.5) * 0.2, y: yRow, z: zRow,
-                   shirt: (CROWD || CROWD_COLORS)[Math.floor(seeded(n + 0.2) * (CROWD || CROWD_COLORS).length)],
-                   skin: SKIN[Math.floor(seeded(n + 0.7) * SKIN.length)] });
-    }
+  const farRows = VENUE.far_rows || 13, sideRows = VENUE.side_rows || 7, nearRows = VENUE.near_rows || 0;
+  for (let k = 0; k < farRows; k++) {
+    const y = WALL_Y + (VENUE.back_walkway || WALK) + 0.45 + k * 0.85, z = (VENUE.far_stand_z || 1.2) + k * 0.55, half = WALL_X + WALK + 1 + k * 0.8;
+    const row = [];
+    for (let x = -half; x <= half; x += 0.55) row.push(makeFan(++n, x, y, z, "court"));
+    STANDS.far.push({ y0: y - 0.45, z0: z, half, fans: row });
   }
-  for (const side of [-1, 1]) for (let k = 0; k < 6; k++) for (let y = -WALL_Y + 1; y <= WALL_Y; y += 0.6) {
-    n++;
-    if (seeded(n) < 0.15) continue;
-    crowd.push({ x: side * (WALL_X + 1.3 + k * 0.75), y: y + (seeded(n + 0.4) - 0.5) * 0.2, z: 1.1 + k * 0.55,
-                 shirt: (CROWD || CROWD_COLORS)[Math.floor(seeded(n + 0.2) * (CROWD || CROWD_COLORS).length)],
-                 skin: SKIN[Math.floor(seeded(n + 0.7) * SKIN.length)] });
+  for (const [name, side] of [["left", -1], ["right", 1]]) for (let k = 0; k < sideRows; k++) {
+    const x = side * (WALL_X + WALK + 0.4 + k * 0.8), z = 1.0 + k * 0.5, reach = WALL_Y + WALK;
+    const row = [];
+    for (let y = -reach; y <= reach; y += 0.55) row.push(makeFan(++n, x, y, z, "court"));
+    STANDS[name].push({ x0: x - side * 0.4, z0: z, reach, side, fans: row });
   }
-  crowd.sort((a, b) => b.y - a.y);   // far people first
+  // The stand at the camera end: the TV camera looks over it, so only the first rows show along the
+  // bottom of the picture, each row a little lower and bigger.
+  const nearFront = VENUE.near_front || (WALL_Y + WALK + 0.45);
+  for (let k = 0; k < nearRows; k++) {
+    const y = -(nearFront + k * 0.85), z = 1.2 + k * 0.22, half = WALL_X + WALK + 3 + k * 0.8;
+    const row = [];
+    for (let x = -half; x <= half; x += 0.55) row.push(makeFan(++n, x, y, z, "away"));
+    STANDS.near.push({ y0: y + 0.45, z0: z, half, fans: row });
+  }
 })();
 
-function drawStadium() {
-  const horizon = view.offY;
-  if (VENUE.scenery === "sea") {
-    // Monte-Carlo: open sky, the Mediterranean, and a hillside behind the stands.
-    const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-    sky.addColorStop(0, "#7fb3e0"); sky.addColorStop(1, "#cfe4f2");
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizon + 1);
-    ctx.fillStyle = "#2f6f9a"; ctx.fillRect(0, horizon, W, 40);
-    ctx.fillStyle = VENUE.wall || "#2D4A3A"; ctx.fillRect(0, horizon + 40, W, H);
+function disc(p, r, color) {
+  ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(0.6, r), 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+}
+
+// One seated fan: green seat back, shoulders and shirt, head, hair, sometimes a sun hat or sunglasses.
+function drawFan(f) {
+  const m = metersToPixels(f.y);
+  if (f.facing !== "away") {
+    const seatTop = P(f.x, f.y + 0.05, f.z + 0.5);
+    ctx.fillStyle = SEAT;
+    ctx.fillRect(seatTop[0] - 0.21 * m, seatTop[1], 0.42 * m, 0.42 * m);
+  }
+  if (f.empty) return;
+  const x = f.x + f.lean;
+  const shoulders = P(x, f.y, f.z + 0.5), waist = P(x, f.y, f.z + 0.12);
+  const w = 0.22 * m;
+  ctx.beginPath();
+  ctx.moveTo(waist[0] - w * 0.85, waist[1]);
+  ctx.lineTo(shoulders[0] - w, shoulders[1] + w * 0.35);
+  ctx.quadraticCurveTo(shoulders[0] - w, shoulders[1], shoulders[0] - w * 0.6, shoulders[1]);
+  ctx.lineTo(shoulders[0] + w * 0.6, shoulders[1]);
+  ctx.quadraticCurveTo(shoulders[0] + w, shoulders[1], shoulders[0] + w, shoulders[1] + w * 0.35);
+  ctx.lineTo(waist[0] + w * 0.85, waist[1]);
+  ctx.closePath();
+  ctx.fillStyle = f.shirt; ctx.fill();
+  const head = P(x, f.y, f.z + 0.66), r = 0.105 * m;
+  disc(head, r, f.facing === "away" ? f.hair : f.skin);
+  if (f.facing !== "away") {
+    ctx.beginPath(); ctx.arc(head[0], head[1], Math.max(0.6, r), Math.PI * 1.05, Math.PI * 1.95);
+    ctx.fillStyle = f.hair; ctx.fill();
+    if (f.glasses && m > 18) { ctx.fillStyle = "#111"; ctx.fillRect(head[0] - r * 0.7, head[1] - r * 0.15, r * 1.4, r * 0.3); }
+  }
+  if (f.hat) {
+    ctx.beginPath(); ctx.ellipse(head[0], head[1] - r * 0.55, r * 1.7, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "#f4efe3"; ctx.fill();
+    ctx.beginPath(); ctx.arc(head[0], head[1] - r * 0.6, r * 0.85, Math.PI, 2 * Math.PI); ctx.fill();
+  }
+}
+
+function drawFarStands() {
+  const front = VENUE.stand_front || VENUE.wall || "#1E5B3E";
+  for (let k = STANDS.far.length - 1; k >= 0; k--) {
+    const t = STANDS.far[k];
+    poly([P(-t.half, t.y0, t.z0), P(t.half, t.y0, t.z0), P(t.half, t.y0 + 0.85, t.z0 + 0.55), P(-t.half, t.y0 + 0.85, t.z0 + 0.55)], SEAT);
+    poly([P(-t.half, t.y0, t.z0 - 0.55), P(t.half, t.y0, t.z0 - 0.55), P(t.half, t.y0, t.z0), P(-t.half, t.y0, t.z0)], "rgba(0,0,0,0.25)");
+    t.fans.forEach(drawFan);
+  }
+  // stairs between seating blocks
+  for (const x of VENUE.aisles || []) {
+    const top = STANDS.far[STANDS.far.length - 1];
+    poly([P(x - 0.5, WALL_Y + (VENUE.back_walkway || WALK), VENUE.far_stand_z || 1.2), P(x + 0.5, WALL_Y + (VENUE.back_walkway || WALK), VENUE.far_stand_z || 1.2), P(x + 0.5, top.y0 + 0.85, top.z0 + 0.55), P(x - 0.5, top.y0 + 0.85, top.z0 + 0.55)], VENUE.stairs || "#c9c4b8");
+  }
+  const y = WALL_Y + (VENUE.back_walkway || WALK), half = WALL_X + WALK + 1, fz = VENUE.far_stand_z || 1.2;
+  poly([P(-half, y, 0), P(half, y, 0), P(half, y, fz), P(-half, y, fz)], front);
+}
+
+function drawSideStands() {
+  const front = VENUE.stand_front || VENUE.wall || "#1E5B3E";
+  for (const name of ["left", "right"]) {
+    const rows = STANDS[name];
+    for (let k = rows.length - 1; k >= 0; k--) {
+      const t = rows[k], s = t.side;
+      poly([P(t.x0, -t.reach, t.z0), P(t.x0, t.reach, t.z0), P(t.x0 + s * 0.8, t.reach, t.z0 + 0.5), P(t.x0 + s * 0.8, -t.reach, t.z0 + 0.5)], SEAT);
+      [...t.fans].sort((a, b) => b.y - a.y).forEach(drawFan);
+    }
+    const s = rows.length ? rows[0].side : (name === "left" ? -1 : 1), x = s * (WALL_X + WALK), reach = WALL_Y + WALK;
+    poly([P(x, -reach, 0), P(x, reach, 0), P(x, reach, 1.0), P(x, -reach, 1.0)], front);
+  }
+}
+
+function drawNearStands() {
+  for (const t of STANDS.near) {
+    if (t === STANDS.near[0]) {
+      // low green wall in front of the first row
+      const yw = t.y0 + 0.3, half = t.half;
+      poly([P(-half, yw, 0), P(half, yw, 0), P(half, yw, 1.05), P(-half, yw, 1.05)], VENUE.stand_front || VENUE.wall || "#1E5B3E");
+      line(P(-half, yw, 1.05), P(half, yw, 1.05), "rgba(255,255,255,0.25)", 1);
+    }
+    poly([P(-t.half, t.y0, t.z0), P(t.half, t.y0, t.z0), P(t.half, t.y0 - 0.85, t.z0 + 0.22), P(-t.half, t.y0 - 0.85, t.z0 + 0.22)], SEAT);
+    poly([P(-t.half, t.y0 - 0.85, t.z0 + 0.22), P(t.half, t.y0 - 0.85, t.z0 + 0.22), P(t.half, t.y0 - 0.85, -2), P(-t.half, t.y0 - 0.85, -2)], shade(SEAT, -0.1));
+    t.fans.forEach(drawFan);
+  }
+}
+
+// Low boards around the court, tilted back like the real ones. The real boards carry sponsors; ours are plain.
+function drawBoards() {
+  const wall = VENUE.wall || "#2D4A3A", edge = "rgba(255,255,255,0.18)";
+  const tilt = 0.35, h = VENUE.board_height || 0.9;
+  for (const s of [-1, 1]) {
+    poly([P(s * WALL_X, -WALL_Y, 0), P(s * WALL_X, WALL_Y, 0), P(s * (WALL_X + tilt), WALL_Y, h), P(s * (WALL_X + tilt), -WALL_Y, h)], wall);
+    line(P(s * (WALL_X + tilt), -WALL_Y, h), P(s * (WALL_X + tilt), WALL_Y, h), edge, 1);
+    for (let y = -WALL_Y + 2.4; y < WALL_Y; y += 2.4) line(P(s * WALL_X, y, 0.03), P(s * (WALL_X + tilt), y, h - 0.03), "rgba(0,0,0,0.3)", 1);
+  }
+  const backH = VENUE.back_wall_height || h + 0.2;
+  poly([P(-WALL_X, WALL_Y, 0), P(WALL_X, WALL_Y, 0), P(WALL_X, WALL_Y + 0.1, backH), P(-WALL_X, WALL_Y + 0.1, backH)], wall);
+  line(P(-WALL_X, WALL_Y + 0.1, backH), P(WALL_X, WALL_Y + 0.1, backH), edge, 1);
+  line(P(-WALL_X, WALL_Y + 0.02, 0.12), P(WALL_X, WALL_Y + 0.02, 0.12), "rgba(0,0,0,0.25)", 2);
+  for (let x = -WALL_X + 2.6; x < WALL_X; x += 2.6) line(P(x, WALL_Y, 0.03), P(x, WALL_Y + 0.1, backH - 0.03), "rgba(0,0,0,0.3)", 1);
+}
+
+// The clay itself: a little uneven, darker and scuffed where players stand behind the baselines,
+// with faint sweep marks from the drag mats.
+function drawSurfaceTexture() {
+  if (D.surface !== "Clay") return;
+  for (let i = 0; i < 260; i++) {
+    const x = (seeded(i + 0.1) * 2 - 1) * WALL_X, y = (seeded(i + 0.2) * 2 - 1) * WALL_Y;
+    const c = P(x, y, 0), m = metersToPixels(y), r = (0.4 + seeded(i + 0.3) * 1.4);
+    ctx.beginPath(); ctx.ellipse(c[0], c[1], r * m, r * m * 0.45, 0, 0, Math.PI * 2);
+    ctx.fillStyle = seeded(i + 0.4) < 0.5 ? "rgba(110,50,22,0.06)" : "rgba(255,222,190,0.05)";
+    ctx.fill();
+  }
+  for (const end of [-1, 1]) {
+    for (let k = 0; k < 4; k++) {
+      const c = P(0, end * (13.0 + k * 0.3), 0), m = metersToPixels(end * 13);
+      ctx.beginPath(); ctx.ellipse(c[0], c[1], (4.5 - k * 0.7) * m, (1.3 - k * 0.2) * m * 0.5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(105,45,20,0.07)"; ctx.fill();
+    }
+  }
+  ctx.save();
+  for (let k = 1; k < 9; k++) {
+    const r = k * 1.6;
     ctx.beginPath();
-    ctx.moveTo(0, horizon + 2);
-    for (let i = 0; i <= 12; i++) ctx.lineTo(W * i / 12 * 0.45, horizon - 28 - 22 * Math.sin(i * 0.7) - i * 2);
-    ctx.lineTo(W * 0.45, horizon + 2);
-    ctx.fillStyle = "#5d7a4e"; ctx.fill();
-  } else {
-    const roof = ctx.createLinearGradient(0, 0, 0, horizon + 40);
-    roof.addColorStop(0, "#14171c"); roof.addColorStop(1, "#262b33");
-    ctx.fillStyle = roof; ctx.fillRect(0, 0, W, H);
+    for (let a = -1.2; a <= 1.2; a += 0.1) { const p = P(Math.sin(a) * r, -WALL_Y + Math.cos(a) * r * 0.6 + 2, 0); a === -1.2 ? ctx.moveTo(...p) : ctx.lineTo(...p); }
+    ctx.strokeStyle = "rgba(255,230,205,0.05)"; ctx.lineWidth = 2; ctx.stroke();
   }
+  ctx.restore();
+}
 
-  const stands = VENUE.stands || ["#5A5F66", "#6B7078"];
-  const tiers = VENUE.scenery === "sea" ? 8 : 13;
-  for (let k = tiers - 1; k >= 0; k--) {
-    const y0 = WALL_Y + k * 0.8, z0 = 1.2 + k * 0.6, half = WALL_X + 4.4 + k * 0.7;
-    poly([P(-half, y0, z0), P(half, y0, z0), P(half, y0 + 0.8, z0 + 0.6), P(-half, y0 + 0.8, z0 + 0.6)], stands[k % stands.length]);
-  }
-  for (const side of [-1, 1]) for (let k = 5; k >= 0; k--) {
-    const x0 = side * (WALL_X + k * 0.75), z0 = 0.9 + k * 0.55, y1 = WALL_Y + 0.6;
-    poly([P(x0, -y1 - 1, z0), P(x0, y1, z0), P(x0 + side * 0.75, y1, z0 + 0.55), P(x0 + side * 0.75, -y1 - 1, z0 + 0.55)], stands[k % stands.length]);
-  }
-  for (const c of crowd) {
-    const m = metersToPixels(c.y);
-    const body = P(c.x, c.y, c.z + 0.2), head = P(c.x, c.y, c.z + 0.48);
-    ctx.fillStyle = c.shirt;
-    ctx.fillRect(body[0] - 0.17 * m, body[1] - 0.17 * m, 0.34 * m, 0.3 * m);
-    ctx.beginPath(); ctx.arc(head[0], head[1], Math.max(0.8, 0.11 * m), 0, Math.PI * 2);
-    ctx.fillStyle = c.skin; ctx.fill();
-  }
+// ---------- Props: everything around the court that makes it look like the real venue ----------
+function box(x, y, w, d, h, color, z = 0) {
+  const top = [P(x - w / 2, y - d / 2, z + h), P(x + w / 2, y - d / 2, z + h), P(x + w / 2, y + d / 2, z + h), P(x - w / 2, y + d / 2, z + h)];
+  poly([P(x - w / 2, y - d / 2, z), P(x + w / 2, y - d / 2, z), P(x + w / 2, y - d / 2, z + h), P(x - w / 2, y - d / 2, z + h)], color);
+  const sideX = x > 0 ? x - w / 2 : x + w / 2;
+  poly([P(sideX, y - d / 2, z), P(sideX, y + d / 2, z), P(sideX, y + d / 2, z + h), P(sideX, y - d / 2, z + h)], shade(color, -0.18));
+  poly(top, shade(color, 0.12));
+}
 
-  // Back wall behind the far baseline and low side walls, with the tournament name in plain lettering.
-  const wall = VENUE.wall || "#2D4A3A";
-  for (const side of [-1, 1]) poly([P(side * WALL_X, -WALL_Y - 1, 0), P(side * WALL_X, WALL_Y, 0), P(side * WALL_X, WALL_Y, 0.9), P(side * WALL_X, -WALL_Y - 1, 0.9)], wall);
-  poly([P(-WALL_X - 4, WALL_Y, 0), P(WALL_X + 4, WALL_Y, 0), P(WALL_X + 4, WALL_Y, 1.2), P(-WALL_X - 4, WALL_Y, 1.2)], wall);
-  // Plain board panels along the walls (the real boards carry sponsors, which we don't draw).
-  for (let x = -WALL_X - 3; x < WALL_X + 3; x += 2.4) line(P(x, WALL_Y, 0.05), P(x, WALL_Y, 1.15), "rgba(0,0,0,0.25)", 1);
-  for (const side of [-1, 1]) for (let y = -WALL_Y; y < WALL_Y; y += 2.4) line(P(side * WALL_X, y, 0.05), P(side * WALL_X, y, 0.85), "rgba(0,0,0,0.25)", 1);
-  if (VENUE.wall_text) {
-    const c = P(0, WALL_Y, 0.42), m = metersToPixels(WALL_Y);
-    ctx.save();
-    ctx.translate(c[0], c[1]);
-    ctx.scale(m, m);
-    ctx.font = "800 0.62px -apple-system, Helvetica, Arial";
-    ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(255,255,255,0.92)";
-    ctx.fillText(VENUE.wall_text, -5.5, 0);
-    ctx.fillText(VENUE.wall_text, 5.5, 0);
+function shade(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = v => Math.max(0, Math.min(255, Math.round(v + amount * 255)));
+  return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
+}
+
+function sphere(x, y, z, r, color, checker) {
+  const c = P(x, y, z), rp = r * metersToPixels(y);
+  const g = ctx.createRadialGradient(c[0] - rp * 0.35, c[1] - rp * 0.35, rp * 0.1, c[0], c[1], rp);
+  g.addColorStop(0, shade(color, 0.25)); g.addColorStop(1, shade(color, -0.15));
+  disc(c, rp, g);
+  if (checker) {
+    ctx.save(); ctx.beginPath(); ctx.arc(c[0], c[1], rp, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = checker;
+    const cell = rp / 2;
+    for (let i = -2; i < 2; i++) for (let j = -2; j < 2; j++) if ((i + j) % 2 === 0) ctx.fillRect(c[0] + i * cell, c[1] + j * cell, cell, cell);
     ctx.restore();
   }
 }
 
-// Writing painted flat on the court surface, like MONTE / CARLO beside the net in Monte-Carlo.
-function groundText(lines, cx, cy, height, color, style = "") {
+// A person around the court. Options:
+//   pose: "stand" | "sit" | "kneel"   facing: direction they look along x (-1 = toward the left, 1 = right)
+//   hair, cap (color), headphones, skin, z (height of what they stand or sit on), stripes (shoulder stripes)
+function person(x, y, shirt, pants, opts = {}) {
+  const m = metersToPixels(y);
+  const z0 = opts.z || 0, pose = opts.pose || (opts.seated ? "sit" : "stand");
+  const face = opts.facing || (x > 0 ? -1 : 1);
+  const skin = opts.skin || "#e3bf9c";
+  const shoes = opts.shoes || "#f2f2f2";
+  let hip;
+  if (pose === "stand") {
+    hip = z0 + 0.9;
+    for (const dx of [-0.09, 0.09]) {
+      line(P(x + dx, y, hip), P(x + dx, y, z0 + 0.08), pants, 0.12 * m);
+      line(P(x + dx, y, z0 + 0.08), P(x + dx + face * 0.06, y, z0 + 0.02), shoes, 0.09 * m);
+    }
+  } else if (pose === "sit") {
+    hip = z0 + 0.48;
+    for (const dy of [-0.08, 0.08]) {
+      const knee = [x + face * 0.42, y + dy, hip];
+      line(P(x, y + dy, hip), P(...knee), pants, 0.13 * m);
+      line(P(...knee), P(knee[0] + face * 0.05, y + dy, z0 + 0.05), pants, 0.11 * m);
+      line(P(knee[0] + face * 0.05, y + dy, z0 + 0.04), P(knee[0] + face * 0.17, y + dy, z0 + 0.02), shoes, 0.08 * m);
+    }
+  } else {
+    // kneeling on one knee, the other foot planted in front
+    hip = z0 + 0.55;
+    line(P(x, y, hip), P(x + face * 0.05, y - 0.08, z0 + 0.06), pants, 0.12 * m);
+    line(P(x + face * 0.05, y - 0.08, z0 + 0.06), P(x - face * 0.3, y - 0.08, z0 + 0.04), pants, 0.1 * m);
+    line(P(x, y + 0.08, hip), P(x + face * 0.4, y + 0.08, z0 + 0.45), pants, 0.12 * m);
+    line(P(x + face * 0.4, y + 0.08, z0 + 0.45), P(x + face * 0.42, y + 0.08, z0 + 0.03), pants, 0.1 * m);
+    line(P(x + face * 0.42, y + 0.08, z0 + 0.03), P(x + face * 0.55, y + 0.08, z0 + 0.02), shoes, 0.08 * m);
+  }
+  const top = hip + (pose === "kneel" ? 0.5 : 0.55);
+  poly([P(x - 0.21, y, top), P(x + 0.21, y, top), P(x + 0.18, y, hip), P(x - 0.18, y, hip)], shirt);
+  if (opts.stripes) for (const s of [-1, 1]) line(P(x + s * 0.2, y, top - 0.02), P(x + s * 0.17, y, top - 0.2), opts.stripes, 0.03 * m);
+  // arms
+  for (const s of [-1, 1]) line(P(x + s * 0.2, y, top - 0.04), P(x + s * 0.22 + face * 0.08, y, hip + 0.05), shirt, 0.08 * m);
+  const head = P(x, y, top + 0.15), r = 0.105 * m;
+  disc(head, r, skin);
+  ctx.beginPath(); ctx.arc(head[0], head[1], Math.max(0.6, r), Math.PI * 1.0, Math.PI * 2.0);
+  ctx.fillStyle = opts.hair || "#2b1d14"; ctx.fill();
+  if (opts.cap) {
+    ctx.beginPath(); ctx.arc(head[0], head[1] - r * 0.1, r * 1.02, Math.PI, 2 * Math.PI); ctx.fillStyle = opts.cap; ctx.fill();
+    line([head[0], head[1] - r * 0.1], [head[0] + face * r * 1.6, head[1] - r * 0.05], opts.cap, Math.max(1, 0.035 * m));
+  }
+  if (opts.headphones) {
+    ctx.beginPath(); ctx.arc(head[0], head[1] - r * 0.1, r * 1.15, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.strokeStyle = "#111"; ctx.lineWidth = Math.max(1, 0.025 * m); ctx.stroke();
+    disc([head[0] - face * r * 0.2, head[1] + r * 0.1], r * 0.45, "#111");
+  }
+  return { head: [x, y, top + 0.15], hip, top };
+}
+
+// A broadcast camera on a tripod with its operator (cap and headphones), pointing at the court.
+function tvCamera(x, y, kit, z = 0) {
+  const face = x > 0 ? -1 : 1;
+  const m = metersToPixels(y);
+  for (const [dx, dy] of [[-0.3, -0.25], [0.3, -0.25], [0, 0.3]]) line(P(x + face * 0.5, y, z + 1.1), P(x + face * 0.5 + dx, y + dy, z), "#7d8288", 0.04 * m);
+  box(x + face * 0.55, y, 0.75, 0.35, 0.35, "#5f656c", z + 1.1);
+  line(P(x + face * 0.9, y, z + 1.28), P(x + face * 1.25, y - 0.05, z + 1.3), "#3a3d41", 0.18 * m);
+  person(x - face * 0.1, y + 0.15, kit.shirt, kit.pants, { z, cap: kit.cap, headphones: true, hair: "#3a2a1c", facing: face });
+}
+
+function drawProps(outside) {
+  for (const p of (VENUE.props || []).filter(p => !!p.outside === outside).sort((a, b) => (b.y || 0) - (a.y || 0))) {
+    if (p.type === "box") box(p.x, p.y, p.w, p.d, p.h, p.color, p.z || 0);
+    else if (p.type === "tarp") poly([P(p.x0, p.y0, 0.01), P(p.x1, p.y0, 0.01), P(p.x1, p.y1, 0.01), P(p.x0, p.y1, 0.01)], p.color);
+    else if (p.type === "table") { box(p.x, p.y, p.w || 1.2, p.d || 0.7, 0.75, p.color || "#c0182a"); }
+    else if (p.type === "sphere") {
+      if (p.stand) box(p.x, p.y, p.stand_w || p.r * 2.4, p.stand_w || p.r * 2.4, p.stand_h || 0.5, p.stand);
+      sphere(p.x, p.y, (p.stand_h || 0) + p.r, p.r, p.color, p.checker);
+    } else if (p.type === "cooler") {
+      box(p.x, p.y, p.w || 0.65, p.d || 0.55, 0.7, p.color || "#1E6B45");
+      box(p.x, p.y, (p.w || 0.65) + 0.04, (p.d || 0.55) + 0.04, 0.08, p.lid || "#f2f2f2", 0.7);
+    } else if (p.type === "standing") person(p.x, p.y, p.shirt, p.pants || "#1b1b1b", { hair: p.hair, cap: p.cap, stripes: p.stripes, shoes: p.shoes });
+    else if (p.type === "camera") { box(p.x, p.y, 1.4, 1.4, 1.1, "#2b2b2b"); tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" }, 1.1); }
+    else if (p.type === "tv_camera") tvCamera(p.x, p.y, p.kit || { shirt: "#1f2a44", pants: "#1b1b1b", cap: "#1f2a44" });
+    else if (p.type === "photographers") {
+      for (let y = p.from, i = 0; y <= p.to; y += 0.7, i++) {
+        const face = p.x > 0 ? -1 : 1, px = p.x + (seeded(i + 4.4) - 0.5) * 0.35;
+        const who = person(px, y, seeded(i + 2.2) < 0.75 ? "#1f2633" : "#4b5260", "#22252b",
+                           { pose: "sit", z: 0.0, facing: face, hair: HAIR[Math.floor(seeded(i + 6.1) * HAIR.length)],
+                             cap: seeded(i + 8.3) < 0.4 ? "#1f2633" : null });
+        const h = who.head;
+        // long white telephoto lens pointing at the court
+        line(P(h[0] + face * 0.05, y - 0.05, h[2] - 0.08), P(h[0] + face * 0.6, y - 0.1, h[2] - 0.12), p.lens || "#ecebe6", 0.11 * metersToPixels(y));
+      }
+    } else if (p.type === "clock") {
+      // green box on the ground: round clock face on the left, amber time on the right
+      const w = p.w || 1.6, hgt = p.h || 1.1, front = p.y - 0.16;
+      box(p.x, p.y, w, 0.3, hgt, p.color || "#1E5B3E");
+      const face = P(p.x - w * 0.27, front, hgt * 0.55), r = 0.3 * metersToPixels(p.y);
+      disc(face, r, "#f7f5ef");
+      ctx.strokeStyle = "#8a7a4a"; ctx.lineWidth = Math.max(1, r * 0.12); ctx.beginPath(); ctx.arc(face[0], face[1], r, 0, Math.PI * 2); ctx.stroke();
+      line(face, [face[0], face[1] - r * 0.7], "#222", 1.4); line(face, [face[0] + r * 0.45, face[1] + r * 0.1], "#222", 1.4);
+      const digits = P(p.x + w * 0.22, front, hgt * 0.3), dm = metersToPixels(p.y);
+      ctx.save(); ctx.font = `800 ${Math.max(6, 0.36 * dm)}px -apple-system, Helvetica, Arial`; ctx.textAlign = "center";
+      ctx.fillStyle = "#d9a520"; ctx.fillText(p.text || "--:--", digits[0], digits[1]); ctx.restore();
+    } else if (p.type === "bench") {
+      // player bench seen from the front: seat, back, a tennis bag lying on it, folded towels, a racket leaning on the front
+      const len = p.length || 1.5, x = p.x, y = p.y;
+      box(x, y + 0.25, len, 0.12, 0.95, shade(p.color || "#1E6B45", -0.05));
+      box(x, y, len, 0.55, 0.45, p.color || "#1E6B45");
+      line(P(x - len / 2 + 0.05, y - 0.28, 0.45), P(x + len / 2 - 0.05, y - 0.28, 0.45), "rgba(255,255,255,0.3)", 1);
+      if (p.bag) {
+        box(x + 0.15, y + 0.02, 0.95, 0.34, 0.3, p.bag, 0.45);
+        line(P(x - 0.3, y - 0.15, 0.62), P(x + 0.6, y - 0.15, 0.62), shade(p.bag, 0.25), Math.max(1, 0.02 * metersToPixels(y)));
+      }
+      if (p.towel) for (let k = 0; k < 3; k++) box(x - len / 2 + 0.3, y, 0.36, 0.28, 0.035, p.towel, 0.45 + k * 0.04);
+      if (p.racket) {
+        const base = [x + 0.35, y - 0.33];
+        drawRacket(P(base[0], base[1], 0.02), P(base[0] + 0.03, base[1] - 0.02, 0.22), P(base[0] + 0.06, base[1] - 0.04, 0.47),
+                   P(base[0] + 0.08, base[1] - 0.05, 0.62), metersToPixels(y), p.racket);
+      }
+    }
+  }
+}
+
+// The chair umpire's chair: ladder up the court side, a hood over the seat, a tall front panel, and the
+// umpire sitting in it. Ball kids kneel on one knee beside it.
+function drawOfficials() {
+  const side = VENUE.umpire_side === "right" ? 1 : -1;
+  const x = side * (VENUE.umpire_x || Math.min(7.9, WALL_X - 1.0));
+  const chair = VENUE.chair || "#2b2b2b";
+  const m0 = metersToPixels(0);
+  const seatZ = 1.85;
+  // back legs
+  for (const dy of [-0.3, 0.35]) line(P(x + side * 0.3, dy, 0), P(x + side * 0.2, dy, seatZ), shade(chair, -0.15), Math.max(1.5, 0.06 * m0));
+  // ladder on the court side, leaning in toward the seat
+  const bottom = x - side * 0.75, upper = x - side * 0.25;
+  for (const dy of [-0.38, 0.12]) line(P(bottom, dy, 0), P(upper, dy, seatZ), chair, Math.max(1.5, 0.05 * m0));
+  for (let k = 1; k <= 5; k++) {
+    const u = k / 6, lx = lerp(bottom, upper, u);
+    line(P(lx, -0.38, seatZ * u), P(lx, 0.12, seatZ * u), chair, Math.max(1, 0.035 * m0));
+  }
+  // seat platform and hood
+  box(x, 0, 0.8, 0.85, 0.1, chair, seatZ);
+  line(P(x + side * 0.38, 0.3, seatZ), P(x + side * 0.38, 0.3, seatZ + 1.5), shade(chair, -0.2), Math.max(1.5, 0.04 * m0));
+  // umpire, facing the court
+  person(x + side * 0.08, 0.0, VENUE.umpire_shirt || "#1f2a44", VENUE.umpire_pants || "#c9b99a",
+         { z: seatZ + 0.1, pose: "sit", facing: -side, hair: VENUE.umpire_hair || "#2b1d14", shoes: "#1b1b1b" });
+  const hood = VENUE.hood || chair;
+  poly([P(x - side * 0.25, -0.55, seatZ + 1.45), P(x + side * 0.5, -0.55, seatZ + 1.55), P(x + side * 0.5, 0.5, seatZ + 1.55), P(x - side * 0.25, 0.5, seatZ + 1.45)],
+       hood, "rgba(255,255,255,0.35)", 1);
+  poly([P(x - side * 0.25, -0.55, seatZ + 1.45), P(x - side * 0.25, 0.5, seatZ + 1.45), P(x - side * 0.25, 0.5, seatZ + 1.3), P(x - side * 0.25, -0.55, seatZ + 1.3)], shade(hood, -0.12));
+  // tall front panel facing the camera (a sponsor panel on the real chair, left plain)
+  const fy = -0.45;
+  poly([P(x - side * 0.05, fy, 0.25), P(x + side * 0.45, fy, 0.25), P(x + side * 0.45, fy, seatZ + 0.05), P(x - side * 0.05, fy, seatZ + 0.05)],
+       shade(chair, -0.04), "rgba(255,255,255,0.75)", 1.2);
+
+  const kid = VENUE.ball_kid || "#1f2a44";
+  const kidOpts = { cap: VENUE.ball_kid_cap, stripes: VENUE.ball_kid_stripes, hair: "#3a2a1c" };
+  for (const [kx, ky] of VENUE.net_kids || [[-6.8, 1.6], [6.8, -1.6]]) person(kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, pose: "kneel" });
+  for (const [kx, ky] of VENUE.chair_kids || []) person(side * kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, pose: "kneel", facing: -side });
+  for (const [kx, ky] of VENUE.back_kids || [[-7.4, WALL_Y - 1.1], [7.4, WALL_Y - 1.1]]) person(kx, ky, kid, VENUE.ball_kid_shorts || "#1b1b1b", { ...kidOpts, facing: kx > 0 ? -1 : 1 });
+}
+
+// Writing painted flat on the court. Scaled to the real width, straight upright letters.
+function groundText(lines, cx, cy, width, color, stretch = 1) {
   const c = P(cx, cy, 0);
   const m = metersToPixels(cy);
   const squash = (P(cx, cy - 0.5, 0)[1] - P(cx, cy + 0.5, 0)[1]) / m;
   ctx.save();
   ctx.translate(c[0], c[1]);
-  ctx.scale(m, m * squash);
-  ctx.font = `${style} 900 ${height}px -apple-system, Helvetica, Arial`;
+  ctx.font = "900 1px -apple-system, Helvetica, Arial";
+  const widest = Math.max(...lines.map(t => ctx.measureText(t).width));
+  const size = width / widest;
+  ctx.scale(m, m * squash * stretch);
+  ctx.font = `900 ${size}px -apple-system, Helvetica, Arial`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = color;
-  lines.forEach((text, i) => ctx.fillText(text, 0, (i - (lines.length - 1) / 2) * height * 1.15));
+  lines.forEach((text, i) => ctx.fillText(text, 0, (i - (lines.length - 1) / 2) * size * 1.05));
   ctx.restore();
 }
 
 function drawCourtText() {
   for (const item of VENUE.court_text || []) {
-    if (item.spots) {
-      for (const [x, y] of item.spots) groundText(item.lines, x, y, item.height || 0.75, item.color || "#ffffff", item.style || "");
-    } else if (item.where === "beside_net") {
-      for (const side of [-1, 1]) groundText(item.lines, side * 7.5, 0, 0.75, item.color || "#ffffff");
-    } else if (item.where === "behind_baseline") {
-      for (const end of [-1, 1]) groundText(item.lines, 0, end * 13.6, 0.8, item.color || "#ffffff");
-    }
+    for (const [x, y] of item.spots || []) groundText(item.lines, x, y, item.width || 1.7, item.color || "#ffffff", item.stretch || 1);
   }
 }
 
-// Chair umpire beside the net, and ball kids crouched at the net posts and the back corners.
-function drawOfficials() {
-  const x = (VENUE.umpire_side === "right" ? 1 : -1) * Math.min(7.9, WALL_X - 1.0);
-  const chair = VENUE.chair || "#2b2b2b";
-  for (const dy of [-0.35, 0.35]) line(P(x - 0.3, dy, 0), P(x, dy, 1.8), chair, Math.max(1.5, 0.05 * metersToPixels(dy)));
-  poly([P(x - 0.35, -0.45, 1.8), P(x + 0.35, -0.45, 1.8), P(x + 0.35, 0.45, 1.8), P(x - 0.35, 0.45, 1.8)], chair);
-  const m0 = metersToPixels(0);
-  poly([P(x - 0.18, 0, 1.85), P(x + 0.18, 0, 1.85), P(x + 0.16, 0, 2.45), P(x - 0.16, 0, 2.45)], "#1f2a44");
-  const head = P(x, 0, 2.6);
-  ctx.beginPath(); ctx.arc(head[0], head[1], 0.11 * m0, 0, Math.PI * 2); ctx.fillStyle = "#e8c9a8"; ctx.fill();
+function drawStatic() {
+  const horizonFill = VENUE.sky || "#20252c";
+  ctx.fillStyle = horizonFill; ctx.fillRect(0, 0, W, H);
+  // ground beyond the walls (walkways around the court)
+  const gx = WALL_X + WALK + 0.01, gy = WALL_Y + WALK + 0.01;
+  poly([P(-gx, -gy), P(gx, -gy), P(gx, gy), P(-gx, gy)], VENUE.walkway_color || shade(D.surround_color, -0.06));
+  drawFarStands();
+  drawSideStands();
+  drawProps(true);
+  drawBoards();
+  poly([P(-WALL_X, -WALL_Y), P(WALL_X, -WALL_Y), P(WALL_X, WALL_Y), P(-WALL_X, WALL_Y)], D.surround_color);
+  poly([P(-5.485, -11.885), P(5.485, -11.885), P(5.485, 11.885), P(-5.485, 11.885)], D.surface_color);
+  drawSurfaceTexture();
+  const L = 11.885, S = 4.115, Dd = 5.485, SV = 6.4;
+  const w = 2, white = VENUE.lines || "rgba(255,255,255,0.92)";
+  line(P(-Dd, -L), P(Dd, -L), white, w); line(P(-Dd, L), P(Dd, L), white, w);
+  line(P(-Dd, -L), P(-Dd, L), white, w); line(P(Dd, -L), P(Dd, L), white, w);
+  line(P(-S, -L), P(-S, L), white, w); line(P(S, -L), P(S, L), white, w);
+  line(P(-S, -SV), P(S, -SV), white, w); line(P(-S, SV), P(S, SV), white, w);
+  line(P(0, -SV), P(0, SV), white, w);
+  line(P(0, -L), P(0, -L + 0.25), white, w); line(P(0, L), P(0, L - 0.25), white, w);
+  drawCourtText();
+  drawProps(false);
+  drawOfficials();
+}
 
-  const kidShirt = VENUE.ball_kid || "#1f2a44";
-  const kx0 = Math.min(7.4, WALL_X - 1.2), ky0 = WALL_Y - 1.1;
-  for (const [kx, ky] of [[-6.8, 1.6], [6.8, -1.6], [-kx0, ky0], [kx0, ky0], [-kx0, -ky0], [kx0, -ky0]]) {
-    const m = metersToPixels(ky);
-    poly([P(kx - 0.15, ky, 0.05), P(kx + 0.15, ky, 0.05), P(kx + 0.13, ky, 0.55), P(kx - 0.13, ky, 0.55)], kidShirt);
-    const h = P(kx, ky, 0.66);
-    ctx.beginPath(); ctx.arc(h[0], h[1], 0.09 * m, 0, Math.PI * 2); ctx.fillStyle = "#e8c9a8"; ctx.fill();
-  }
+let staticLayer = null, frontLayer = null;
+function buildLayer(paint) {
+  const ratio = window.devicePixelRatio || 1;
+  const layer = document.createElement("canvas");
+  layer.width = Math.max(1, Math.round(W * ratio)); layer.height = Math.max(1, Math.round(H * ratio));
+  const saved = ctx;
+  ctx = layer.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  paint();
+  ctx = saved;
+  return layer;
+}
+function blit(layer) {
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer, 0, 0); ctx.restore();
+}
+
+function drawCourt() {
+  if (!staticLayer) staticLayer = buildLayer(drawStatic);
+  blit(staticLayer);
+}
+
+// The first rows of the stand nearest the camera, drawn over everything like on TV.
+function drawFront() {
+  if (!STANDS.near.length) return;
+  if (!frontLayer) frontLayer = buildLayer(drawNearStands);
+  blit(frontLayer);
 }
 
 function drawNet() {
   const h = 0.914, post = 6.4;
-  poly([P(-post, 0, 0), P(post, 0, 0), P(post, 0, h + 0.07), P(0, 0, h), P(-post, 0, h + 0.07)], "rgba(20,20,20,0.55)");
-  ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,0.12)";
-  ctx.lineWidth = 1;
-  for (let x = -post; x <= post; x += 0.4) line(P(x, 0, 0), P(x, 0, h), "rgba(255,255,255,0.12)", 1);
-  ctx.restore();
+  const net = VENUE.net || {};
+  poly([P(-post, 0, 0), P(post, 0, 0), P(post, 0, h + 0.07), P(0, 0, h), P(-post, 0, h + 0.07)], "rgba(25,25,25,0.6)");
+  for (let x = -post; x <= post; x += 0.3) line(P(x, 0, 0), P(x, 0, h + 0.07 * Math.abs(x) / post), "rgba(255,255,255,0.1)", 1);
+  for (let z = 0.15; z < h; z += 0.15) line(P(-post, 0, z), P(post, 0, z), "rgba(255,255,255,0.08)", 1);
+  // panels near each post (a sponsor panel on the real net, drawn plain)
+  if (net.panel) {
+    for (const s of [-1, 1]) {
+      const a = s * 5.3, b = s * 6.3;
+      const zTop = t => h + 0.07 * (Math.abs(t) / post) - 0.04;
+      poly([P(a, 0, 0.42), P(b, 0, 0.42), P(b, 0, zTop(b)), P(a, 0, zTop(a))], net.panel, "rgba(255,255,255,0.85)", 1.2);
+    }
+  }
+  line(P(0, 0, 0), P(0, 0, h), "rgba(255,255,255,0.9)", Math.max(2, 0.05 * metersToPixels(0)));
   line(P(-post, 0, h + 0.07), P(0, 0, h), "white", 3);
   line(P(0, 0, h), P(post, 0, h + 0.07), "white", 3);
-  line(P(-post, 0, 0), P(-post, 0, 1.07), "#ccc", 3);
-  line(P(post, 0, 0), P(post, 0, 1.07), "#ccc", 3);
+  const postColor = net.posts || "#cccccc";
+  for (const s of [-1, 1]) {
+    line(P(s * post, 0, 0), P(s * post, 0, 1.07), postColor, Math.max(3, 0.07 * metersToPixels(0)));
+    disc(P(s * post, 0, 1.08), 0.05 * metersToPixels(0), "#f2f2f2");
+  }
 }
 
 function swingProfile(shot) {
@@ -861,7 +1171,7 @@ function drawPlayer(role, t) {
   ctx.font = "600 14px -apple-system, Helvetica, Arial";
   ctx.textAlign = "center";
   ctx.fillStyle = "white";
-  const label = SIDE[role] < 0 ? P(x, y, -0.6) : P(x, y, 2.15);
+  const label = SIDE[role] < 0 && !(VENUE.near_rows > 0) ? P(x, y, -0.6) : P(x, y, 2.15);
   ctx.fillText(D.names[role], label[0], label[1]);
 }
 
@@ -1222,6 +1532,12 @@ function drawOverlay(t) {
     drawScoreboard(10, 10, W - 20, t);
     drawWinBar(10, 92, W - 20, t);
     if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], 10, 128, W - 20);
+  } else if (D.venue && D.venue.frame) {
+    // TV layout: scoreboard in the bottom left over the near crowd, like the broadcast, so the back wall,
+    // the clock and the ball kids stay visible.
+    drawScoreboard(14, H - 136, 360, t);
+    drawWinBar(14, H - 50, 360, t);
+    if (t >= contactTimes[0] - 0.1 && t < phase.score) drawShotCard(shots[current], W - 394, H - 82, 380);
   } else {
     drawScoreboard(14, 14, 360, t);
     drawWinBar(14, 100, 360, t);
@@ -1261,6 +1577,7 @@ function draw(t) {
   if (ball[1] <= 0) drawBall(t);
   drawPlayer(near, t);
   drawDust(t);
+  drawFront();
   drawOverlay(t);
 }
 
