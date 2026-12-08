@@ -90,3 +90,12 @@ def test_players_keep_moving_forward_through_a_net_exchange():
 def test_serve_and_volley_first_volley_is_near_the_service_line():
     path = point_path(decode_point("4+b27v1*"), server_at_bottom=True, deuce_court=True)
     assert 5 <= abs(path[2]["from"][1]) <= 6
+
+
+def test_landings_spread_out_but_stay_the_same_each_replay():
+    points = [f"m|{n}" for n in range(30)]
+    spots = [point_path(decode_point("6f1f1f1f1*"), True, True, seed=s)[2]["to"] for s in points]
+    assert len({(round(x, 1), round(y, 1)) for x, y in spots}) > 20
+    again = point_path(decode_point("6f1f1f1f1*"), True, True, seed="m|0")[2]["to"]
+    assert again == spots[0]
+    assert all(abs(x) < 4.115 and abs(y) < 11.885 for x, y in spots)

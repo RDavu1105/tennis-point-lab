@@ -438,12 +438,9 @@ function line(a, b, color = "white", width = 2) {
 }
 
 function drawCourt() {
-  const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, "#1b1f24");
-  grad.addColorStop(1, "#2a2f36");
-  ctx.fillStyle = grad;
+  ctx.fillStyle = "#1b1f24";
   ctx.fillRect(0, 0, W, H);
-
+  drawStadium();
   poly([P(-9, -15), P(9, -15), P(9, 15), P(-9, 15)], D.surround_color);
   poly([P(-5.485, -11.885), P(5.485, -11.885), P(5.485, 11.885), P(-5.485, 11.885)], D.surface_color);
 
@@ -455,6 +452,140 @@ function drawCourt() {
   line(P(-S, -SV), P(S, -SV), "white", w); line(P(-S, SV), P(S, SV), "white", w);
   line(P(0, -SV), P(0, SV), "white", w);
   line(P(0, -L), P(0, -L + 0.25), "white", w); line(P(0, L), P(0, L - 0.25), "white", w);
+  drawCourtText();
+  drawOfficials();
+}
+
+// ---------- Stadium ----------
+const VENUE = D.venue || {};
+function seeded(n) { const v = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); }
+const CROWD_COLORS = ["#f2f2f2", "#1f2a44", "#c0392b", "#2d6a4f", "#e9c46a", "#264653", "#8d99ae", "#f4a261", "#3a3a3a"];
+const SKIN = ["#e8c9a8", "#c99a74", "#8d5a3b", "#f1d3b8"];
+const crowd = [];
+(function buildCrowd() {
+  const tiers = VENUE.scenery === "sea" ? 8 : 13;
+  let n = 0;
+  for (let k = 0; k < tiers; k++) {
+    const yRow = 16 + k * 0.8, zRow = 1.5 + k * 0.6, half = 13 + k * 0.7;
+    for (let x = -half; x <= half; x += 0.55) {
+      n++;
+      if (seeded(n) < 0.12) continue;  // a few empty seats
+      crowd.push({ x: x + (seeded(n + 0.5) - 0.5) * 0.2, y: yRow, z: zRow,
+                   shirt: CROWD_COLORS[Math.floor(seeded(n + 0.2) * CROWD_COLORS.length)],
+                   skin: SKIN[Math.floor(seeded(n + 0.7) * SKIN.length)] });
+    }
+  }
+  for (const side of [-1, 1]) for (let k = 0; k < 6; k++) for (let y = -14; y <= 15; y += 0.6) {
+    n++;
+    if (seeded(n) < 0.15) continue;
+    crowd.push({ x: side * (10.5 + k * 0.75), y: y + (seeded(n + 0.4) - 0.5) * 0.2, z: 1.1 + k * 0.55,
+                 shirt: CROWD_COLORS[Math.floor(seeded(n + 0.2) * CROWD_COLORS.length)],
+                 skin: SKIN[Math.floor(seeded(n + 0.7) * SKIN.length)] });
+  }
+  crowd.sort((a, b) => b.y - a.y);   // far people first
+})();
+
+function drawStadium() {
+  const horizon = view.offY;
+  if (VENUE.scenery === "sea") {
+    // Monte-Carlo: open sky, the Mediterranean, and a hillside behind the stands.
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+    sky.addColorStop(0, "#7fb3e0"); sky.addColorStop(1, "#cfe4f2");
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizon + 1);
+    ctx.fillStyle = "#2f6f9a"; ctx.fillRect(0, horizon, W, 40);
+    ctx.fillStyle = VENUE.wall || "#2D4A3A"; ctx.fillRect(0, horizon + 40, W, H);
+    ctx.beginPath();
+    ctx.moveTo(0, horizon + 2);
+    for (let i = 0; i <= 12; i++) ctx.lineTo(W * i / 12 * 0.45, horizon - 28 - 22 * Math.sin(i * 0.7) - i * 2);
+    ctx.lineTo(W * 0.45, horizon + 2);
+    ctx.fillStyle = "#5d7a4e"; ctx.fill();
+  } else {
+    const roof = ctx.createLinearGradient(0, 0, 0, horizon + 40);
+    roof.addColorStop(0, "#14171c"); roof.addColorStop(1, "#262b33");
+    ctx.fillStyle = roof; ctx.fillRect(0, 0, W, H);
+  }
+
+  const stands = VENUE.stands || ["#5A5F66", "#6B7078"];
+  const tiers = VENUE.scenery === "sea" ? 8 : 13;
+  for (let k = tiers - 1; k >= 0; k--) {
+    const y0 = 15.6 + k * 0.8, z0 = 1.2 + k * 0.6, half = 13.4 + k * 0.7;
+    poly([P(-half, y0, z0), P(half, y0, z0), P(half, y0 + 0.8, z0 + 0.6), P(-half, y0 + 0.8, z0 + 0.6)], stands[k % stands.length]);
+  }
+  for (const side of [-1, 1]) for (let k = 5; k >= 0; k--) {
+    const x0 = side * (10.2 + k * 0.75), z0 = 0.9 + k * 0.55;
+    poly([P(x0, -16, z0), P(x0, 15.6, z0), P(x0 + side * 0.75, 15.6, z0 + 0.55), P(x0 + side * 0.75, -16, z0 + 0.55)], stands[k % stands.length]);
+  }
+  for (const c of crowd) {
+    const m = metersToPixels(c.y);
+    const body = P(c.x, c.y, c.z + 0.2), head = P(c.x, c.y, c.z + 0.48);
+    ctx.fillStyle = c.shirt;
+    ctx.fillRect(body[0] - 0.17 * m, body[1] - 0.17 * m, 0.34 * m, 0.3 * m);
+    ctx.beginPath(); ctx.arc(head[0], head[1], Math.max(0.8, 0.11 * m), 0, Math.PI * 2);
+    ctx.fillStyle = c.skin; ctx.fill();
+  }
+
+  // Back wall behind the far baseline and low side walls, with the tournament name in plain lettering.
+  const wall = VENUE.wall || "#2D4A3A";
+  for (const side of [-1, 1]) poly([P(side * 9.2, -16, 0), P(side * 9.2, 15, 0), P(side * 9.2, 15, 0.9), P(side * 9.2, -16, 0.9)], wall);
+  poly([P(-13, 15, 0), P(13, 15, 0), P(13, 15, 1.2), P(-13, 15, 1.2)], wall);
+  if (VENUE.wall_text) {
+    const c = P(0, 15, 0.42), m = metersToPixels(15);
+    ctx.save();
+    ctx.translate(c[0], c[1]);
+    ctx.scale(m, m);
+    ctx.font = "800 0.62px -apple-system, Helvetica, Arial";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    ctx.fillText(VENUE.wall_text, -5.5, 0);
+    ctx.fillText(VENUE.wall_text, 5.5, 0);
+    ctx.restore();
+  }
+}
+
+// Writing painted flat on the court surface, like MONTE / CARLO beside the net in Monte-Carlo.
+function groundText(lines, cx, cy, height, color) {
+  const c = P(cx, cy, 0);
+  const m = metersToPixels(cy);
+  const squash = (P(cx, cy - 0.5, 0)[1] - P(cx, cy + 0.5, 0)[1]) / m;
+  ctx.save();
+  ctx.translate(c[0], c[1]);
+  ctx.scale(m, m * squash);
+  ctx.font = `800 ${height}px -apple-system, Helvetica, Arial`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = color;
+  lines.forEach((text, i) => ctx.fillText(text, 0, (i - (lines.length - 1) / 2) * height * 1.15));
+  ctx.restore();
+}
+
+function drawCourtText() {
+  for (const item of VENUE.court_text || []) {
+    if (item.where === "beside_net") {
+      for (const side of [-1, 1]) groundText(item.lines, side * 7.5, 0, 0.75, item.color || "#ffffff");
+    } else if (item.where === "behind_baseline") {
+      for (const end of [-1, 1]) groundText(item.lines, 0, end * 13.6, 0.8, item.color || "#ffffff");
+    }
+  }
+}
+
+// Chair umpire beside the net, and ball kids crouched at the net posts and the back corners.
+function drawOfficials() {
+  const x = -7.9;
+  const chair = "#2b2b2b";
+  for (const dy of [-0.35, 0.35]) line(P(x - 0.3, dy, 0), P(x, dy, 1.8), chair, Math.max(1.5, 0.05 * metersToPixels(dy)));
+  poly([P(x - 0.35, -0.45, 1.8), P(x + 0.35, -0.45, 1.8), P(x + 0.35, 0.45, 1.8), P(x - 0.35, 0.45, 1.8)], "#3a3a3a");
+  const m0 = metersToPixels(0);
+  poly([P(x - 0.18, 0, 1.85), P(x + 0.18, 0, 1.85), P(x + 0.16, 0, 2.45), P(x - 0.16, 0, 2.45)], "#1f2a44");
+  const head = P(x, 0, 2.6);
+  ctx.beginPath(); ctx.arc(head[0], head[1], 0.11 * m0, 0, Math.PI * 2); ctx.fillStyle = "#e8c9a8"; ctx.fill();
+
+  const kidShirt = VENUE.ball_kid || "#1f2a44";
+  for (const [kx, ky] of [[-6.8, 1.6], [6.8, -1.6], [-7.4, 13.9], [7.4, 13.9], [-7.4, -13.9], [7.4, -13.9]]) {
+    const m = metersToPixels(ky);
+    poly([P(kx - 0.15, ky, 0.05), P(kx + 0.15, ky, 0.05), P(kx + 0.13, ky, 0.55), P(kx - 0.13, ky, 0.55)], kidShirt);
+    const h = P(kx, ky, 0.66);
+    ctx.beginPath(); ctx.arc(h[0], h[1], 0.09 * m, 0, Math.PI * 2); ctx.fillStyle = "#e8c9a8"; ctx.fill();
+  }
 }
 
 function drawNet() {
@@ -492,12 +623,134 @@ function swingProfile(shot) {
   return { angleFrom: -70, angleTo: 80, zFrom: 0.9, zTo: 1.5, crouch: 0.05, lift: 0 };
 }
 
+// Shirt in the kit's colors: solid, stripes, a color block, or a gradient. No logos.
+function drawShirt(x, y, hip, color, kit) {
+  const body = [P(x - 0.24, y, hip + 0.58), P(x + 0.24, y, hip + 0.58), P(x + 0.2, y, hip + 0.02), P(x - 0.2, y, hip + 0.02)];
+  const accent = kit.shirt_accent || color;
+  if (kit.pattern === "gradient") {
+    const g = ctx.createLinearGradient(0, body[0][1], 0, body[2][1]);
+    g.addColorStop(0, color); g.addColorStop(1, accent);
+    poly(body, g);
+    return;
+  }
+  poly(body, color);
+  if (kit.pattern === "stripes") {
+    for (const z of [0.16, 0.3, 0.44]) {
+      poly([P(x - 0.23, y, hip + z + 0.04), P(x + 0.23, y, hip + z + 0.04), P(x + 0.22, y, hip + z), P(x - 0.22, y, hip + z)], accent);
+    }
+  } else if (kit.pattern === "block") {
+    poly([P(x - 0.22, y, hip + 0.3), P(x + 0.22, y, hip + 0.3), P(x + 0.2, y, hip + 0.02), P(x - 0.2, y, hip + 0.02)], accent);
+  }
+  // collar
+  line(P(x - 0.07, y, hip + 0.58), P(x + 0.07, y, hip + 0.58), accent, 0.04 * metersToPixels(y));
+}
+
+function drawFeet(x, y, lift, m, kit, sliding) {
+  if (sliding && sliding.amount > 0.3) return;
+  for (const dx of [-0.15, 0.15]) {
+    const f = P(x + dx, y, lift);
+    ctx.beginPath();
+    ctx.ellipse(f[0], f[1], 0.09 * m, 0.045 * m, 0, 0, Math.PI * 2);
+    ctx.fillStyle = kit.shoes || "#ffffff";
+    ctx.fill();
+  }
+}
+
+function drawHeadwear(head, m, kit) {
+  const color = kit.headwear_color || "#ffffff";
+  if (kit.headwear === "cap") {
+    ctx.beginPath();
+    ctx.arc(head[0], head[1], 0.135 * m, Math.PI, 2 * Math.PI);
+    ctx.fillStyle = color; ctx.fill();
+    line([head[0] - 0.02 * m, head[1]], [head[0] + 0.2 * m, head[1] + 0.01 * m], color, 0.04 * m);
+  } else if (kit.headwear === "headband" || kit.headwear === "bandana") {
+    line([head[0] - 0.13 * m, head[1] - 0.05 * m], [head[0] + 0.13 * m, head[1] - 0.05 * m], color, 0.05 * m);
+  }
+}
+
+// A racket design, written as sections around the frame, measured from the tip (0) going round to 1:
+//   "0-0.2:#F2D21B; 0.2-0.3:#111111; 0.3-0.32:#FFFFFF:thin; throat:#111111; grip:#FFFFFF"
+// ":thin" draws a pinstripe on top of the frame instead of a full-width section.
+function parseDesign(text) {
+  const design = { sections: [], throat: null, grip: null };
+  for (const part of (text || "").split(";").map(p => p.trim()).filter(Boolean)) {
+    const bits = part.split(":").map(b => b.trim());
+    if (bits[0] === "throat") design.throat = bits[1];
+    else if (bits[0] === "grip") design.grip = bits[1];
+    else if (bits[0].includes("-")) {
+      const [from, to] = bits[0].split("-").map(Number);
+      design.sections.push({ from, to, color: bits[1], thin: bits[2] === "thin" });
+    }
+  }
+  return design;
+}
+
+// A real-looking racket: grip, open throat, oval head with a frame, and a string bed.
+// grip = bottom of the handle, throat = where the handle splits, center = middle of the head, top = tip.
+function drawRacket(grip, throat, center, top, m, kit) {
+  const frame = kit.racket_frame || "#222222";
+  const accent = kit.racket_accent || "#888888";
+  const strings = kit.strings || "#dddddd";
+  const dx = top[0] - throat[0], dy = top[1] - throat[1];
+  const longAxis = Math.hypot(top[0] - center[0], top[1] - center[1]);
+  const across = 0.13 * m;
+  const angle = Math.atan2(dy, dx);
+  const a = Math.max(longAxis, across * 0.45);
+  const b = across;
+
+  const design = parseDesign(kit.racket_design);
+  // handle with the grip wrap
+  line(grip, throat, design.grip || kit.grip || "#ffffff", Math.max(2, 0.045 * m));
+  // throat: two beams from the handle to the bottom of the head
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const headBottom = [center[0] - cos * a, center[1] - sin * a];
+  for (const sgn of [-1, 1]) {
+    const side = [headBottom[0] - sin * b * 0.55 * sgn + cos * a * 0.15, headBottom[1] + cos * b * 0.55 * sgn + sin * a * 0.15];
+    line(throat, side, design.throat || frame, Math.max(1.2, 0.025 * m));
+  }
+
+  ctx.save();
+  ctx.translate(center[0], center[1]);
+  ctx.rotate(angle);
+  // strings, clipped to the inside of the head
+  ctx.beginPath();
+  ctx.ellipse(0, 0, a, b, 0, 0, Math.PI * 2);
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = "rgba(255,255,255,0.08)";
+  ctx.fillRect(-a, -b, 2 * a, 2 * b);
+  ctx.strokeStyle = strings;
+  ctx.lineWidth = Math.max(0.5, 0.006 * m);
+  const mains = 7, crosses = 9;
+  ctx.beginPath();
+  for (let i = 1; i < mains; i++) { const v = -b + (2 * b * i) / mains; ctx.moveTo(-a, v); ctx.lineTo(a, v); }
+  for (let i = 1; i < crosses; i++) { const u = -a + (2 * a * i) / crosses; ctx.moveTo(u, -b); ctx.lineTo(u, b); }
+  ctx.stroke();
+  ctx.restore();
+  // frame, with the accent color on the top half of the hoop
+  ctx.lineWidth = Math.max(1.5, 0.028 * m);
+  ctx.strokeStyle = frame;
+  ctx.beginPath(); ctx.ellipse(0, 0, a, b, 0, 0, Math.PI * 2); ctx.stroke();
+  if (design.sections.length) {
+    for (const sec of design.sections) {
+      ctx.strokeStyle = sec.color;
+      ctx.lineWidth = sec.thin ? Math.max(0.6, 0.008 * m) : Math.max(1.5, 0.028 * m);
+      ctx.beginPath(); ctx.ellipse(0, 0, a, b, 0, sec.from * 2 * Math.PI, sec.to * 2 * Math.PI); ctx.stroke();
+    }
+  } else {
+    ctx.strokeStyle = accent;
+    ctx.beginPath(); ctx.ellipse(0, 0, a, b, 0, -Math.PI * 0.35, Math.PI * 0.35); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawPlayer(role, t) {
   const [x, y] = playerAt(role, t);
   const m = metersToPixels(y);
   const playerIndex = role === "server" ? D.server_index : 1 - D.server_index;
-  const shirt = PLAYER_COLORS[playerIndex];
-  const shorts = playerIndex === 0 ? "#1f3b73" : "#2b2b2b";
+  const kit = (D.kits && D.kits[role]) || {};
+  const shirt = kit.shirt || PLAYER_COLORS[playerIndex];
+  const shorts = kit.shorts || (playerIndex === 0 ? "#1f3b73" : "#2b2b2b");
   const right = rightSign(role);
 
   const swing = swingFor(role, t);
@@ -544,13 +797,15 @@ function drawPlayer(role, t) {
     line(P(x + 0.12, y, hip), P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), skin, 0.13 * m);
     line(P(x + 0.18 + knee - running, y, lift + 0.45 - crouch * 0.5), P(x + 0.15 - running, y, lift), skin, 0.12 * m);
   }
+  drawFeet(x, y, lift, m, kit, sliding);
   poly([P(x - 0.2, y, hip + 0.05), P(x + 0.2, y, hip + 0.05), P(x + 0.2, y, hip - 0.2), P(x - 0.2, y, hip - 0.2)], shorts);
-  poly([P(x - 0.24, y, hip + 0.58), P(x + 0.24, y, hip + 0.58), P(x + 0.2, y, hip + 0.02), P(x - 0.2, y, hip + 0.02)], shirt);
+  drawShirt(x, y, hip, shirt, kit);
   const head = P(x, y, hip + 0.76);
   ctx.beginPath();
   ctx.arc(head[0], head[1], 0.13 * m, 0, Math.PI * 2);
   ctx.fillStyle = "#e8c9a8";
   ctx.fill();
+  drawHeadwear(head, m, kit);
 
   const shoulderZ = hip + 0.5;
   let tipX, tipY, tipZ, shoulderX;
@@ -577,16 +832,20 @@ function drawPlayer(role, t) {
     tipY = y + forward * reach * Math.sin(angle);
     tipZ = lerp(p.zFrom, p.zTo, u) - crouch * 0.5;
   }
+  // Arm from the shoulder to the hand, then a full-length racket (about 0.69 m) in the same direction.
+  const along = [tipX - shoulderX, tipY - y, tipZ - shoulderZ];
+  const len = Math.hypot(...along) || 1;
+  const dir = along.map(v => v / len);
+  const hand3 = [shoulderX + dir[0] * 0.36, y + dir[1] * 0.36, shoulderZ + dir[2] * 0.36];
+  const at = d => P(hand3[0] + dir[0] * d, hand3[1] + dir[1] * d, hand3[2] + dir[2] * d);
   const shoulder = P(shoulderX, y, shoulderZ);
-  const hand = P(lerp(shoulderX, tipX, 0.45), lerp(y, tipY, 0.45), lerp(shoulderZ, tipZ, 0.45));
-  const tip = P(tipX, tipY, tipZ);
+  const hand = P(...hand3);
   line(shoulder, hand, "#e8c9a8", 0.09 * m);
-  line(hand, tip, "#222", 0.05 * m);
-  ctx.beginPath();
-  ctx.ellipse(tip[0], tip[1], 0.14 * m, 0.1 * m, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = "#222";
-  ctx.lineWidth = Math.max(1.5, 0.03 * m);
-  ctx.stroke();
+  if (kit.wristband) {
+    const wrist = P(hand3[0] - dir[0] * 0.05, hand3[1] - dir[1] * 0.05, hand3[2] - dir[2] * 0.05);
+    line(wrist, hand, kit.wristband, 0.11 * m);
+  }
+  drawRacket(at(-0.08), at(0.2), at(0.45), at(0.61), m, kit);
 
   ctx.font = "600 14px -apple-system, Helvetica, Arial";
   ctx.textAlign = "center";
@@ -1027,16 +1286,9 @@ requestAnimationFrame(frame);
 </script>
 """
 
-SURFACE_COLORS = {
-    "Hard": ("#3A6EA5", "#4F8A5B"),
-    "Clay": ("#C0683F", "#A9572F"),
-    "Grass": ("#5C8F3A", "#4C7A30"),
-}
-
-
 def build_html(data, height=470):
-    surface, surround = SURFACE_COLORS.get(data.get("surface"), SURFACE_COLORS["Hard"])
-    data = {**data, "surface_color": surface, "surround_color": surround}
+    venue = data.get("venue") or {}
+    data = {**data, "surface_color": venue.get("court", "#3A6EA5"), "surround_color": venue.get("surround", "#2C5687")}
     safe_json = json.dumps(data).replace("</", "<\\/")
     return TEMPLATE.replace("__DATA__", safe_json).replace("__HEIGHT__", str(height))
 

@@ -9,6 +9,7 @@ from court_animation import render_point
 from court_positions import point_path
 from db import get_connection
 from decode_points import decode_point
+from match_look import kit_for, load_kits, venue_for
 from match_picker import pick_match
 from match_timeline import load_match, match_timeline, parse_points
 from shot_notes import TAG_WORDS, apply_tags, load_video_notes, point_notes
@@ -38,6 +39,11 @@ def load_point_data(match_id):
     hands = {"player_1": info["pl_1_hand"], "player_2": info["pl_2_hand"]}
     final_tb_to_10 = info["final_tb"] == "A"
     return timeline, details, points, hands, final_tb_to_10, set_history(points)
+
+
+@st.cache_data
+def kit_rows():
+    return load_kits()
 
 
 @st.cache_data
@@ -235,7 +241,8 @@ special_shots, notes_to_show = point_notes(
     match_id, chosen["point"], clean(row.get("notes")), decoded["shots"], video_notes())
 decoded = apply_tags(decoded, special_shots)
 server_at_bottom = server_is_p1 if player_1_at_bottom(row, history[chosen["point"]]) else not server_is_p1
-path = point_path(decoded, server_at_bottom=server_at_bottom, deuce_court=is_deuce_court(row))
+path = point_path(decoded, server_at_bottom=server_at_bottom, deuce_court=is_deuce_court(row),
+                  seed=f"{match_id}|{chosen['point']}")
 
 if not path:
     st.warning("This point wasn't fully charted, so there's nothing to replay.")
@@ -329,8 +336,15 @@ if big_moment:
 else:
     chance_line = ""
 
+venue = venue_for(details["tournament"], details["surface"])
+match_year = details["date"].year
+kit_1 = kit_for(details["player_1"], details["tournament"], match_year, match_id, 0, kit_rows())
+kit_2 = kit_for(details["player_2"], details["tournament"], match_year, match_id, 1, kit_rows())
+
 render_point({
     "surface": details["surface"],
+    "venue": venue,
+    "kits": {"server": kit_1 if server_is_p1 else kit_2, "returner": kit_2 if server_is_p1 else kit_1},
     "names": names,
     "sides": {"server": -1 if server_at_bottom else 1, "returner": 1 if server_at_bottom else -1},
     "shots": shots_for_animation,
@@ -372,6 +386,14 @@ with st.expander("About this replay"):
         "Special shots like fakes, sidespin, and chops only appear when the charter noted them or we "
         "confirmed them on video, and the shot description says which. Use the Previous and Next buttons, or the left and right arrow keys, to move between points."
     )
+
+look_notes = [f"{n}: {', '.join(k['sources'])}" for n, k in ((details["player_1"], kit_1), (details["player_2"], kit_2))
+              if k["sources"]]
+with st.expander("Venue and kits"):
+    st.write(f"**Venue:** {venue['name'] or details['tournament']}"
+             + ("" if venue["checked"] else " · colors are approximate until checked against TV footage"))
+    st.write("**Kits and rackets:** " + ("; ".join(look_notes) if look_notes else "default colors (not recorded yet)"))
+    st.caption("Kits and rackets show real colors and patterns. Brand logos and sponsor names aren't drawn.")
 
 if notes_to_show:
     with st.expander("Notes on this point"):
