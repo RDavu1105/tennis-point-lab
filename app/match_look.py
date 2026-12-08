@@ -27,14 +27,22 @@ VENUES = [
     {
         "match": "Monte Carlo",
         "name": "Court Rainier III",
-        "checked": False,
+        "checked": True,
+        "checked_from": "TV screenshot of the 2026 final (Tennis TV highlights), sent by Rohan",
         "surface": "Clay",
-        "court": "#C2693E", "surround": "#B9613A",
-        "wall": "#1E4D36", "wall_text": "MONTE-CARLO",
-        "stands": ["#D9D3C7", "#CFC8BA"],
-        "scenery": "sea",
-        # From Rohan: MONTE above CARLO, in white, outside the doubles alleys near the net on both sides.
-        "court_text": [{"lines": ["MONTE", "CARLO"], "where": "beside_net", "color": "#FFFFFF"}],
+        "court": "#C8784A", "surround": "#C8784A",
+        # Measured from the screenshot: camera about 46 m behind the center of the court and 13 m up,
+        # back wall about 7.5 m behind each baseline, side walls about 5 m outside the doubles lines.
+        "camera": {"y": -46, "h": 13.2},
+        "wall_x": 10.4, "wall_y": 19.4,
+        "wall": "#1E5B3E", "wall_text": "",
+        "stands": ["#2E5A43", "#37664D"],
+        "crowd": ["#f4f1ea", "#e9e4d8", "#d8d2c4", "#1f2a44", "#9db7d5", "#ffffff", "#3a3a3a", "#c9b79c", "#6b8fb5"],
+        "umpire_side": "right", "chair": "#1E6B45", "ball_kid": "#2E7D4F",
+        # MONTE above CARLO, heavy italic white letters, on the near half only, halfway between the net
+        # and the service line, just outside each doubles line.
+        "court_text": [{"lines": ["MONTE", "CARLO"], "spots": [[-6.7, -3.6], [6.7, -3.6]], "height": 0.62,
+                        "style": "italic", "color": "rgba(255,250,240,0.92)"}],
     },
     {
         "match": "Roland Garros",

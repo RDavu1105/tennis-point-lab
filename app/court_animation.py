@@ -42,7 +42,9 @@ function resize() {
 }
 
 // ---------- Camera: a simple broadcast-style perspective ----------
-const CAM = { y: -30, h: 11 };
+// Where the TV camera sits: y meters behind the court's center, h meters up. A venue can set its own,
+// measured from a broadcast screenshot.
+const CAM = (D.venue && D.venue.camera) || { y: -30, h: 11 };
 let view = { scale: 1, offX: 0, offY: 0 };
 
 function raw(x, y, z) {
@@ -438,10 +440,10 @@ function line(a, b, color = "white", width = 2) {
 }
 
 function drawCourt() {
-  ctx.fillStyle = "#1b1f24";
+  ctx.fillStyle = (D.venue && D.venue.wall) || "#1b1f24";
   ctx.fillRect(0, 0, W, H);
   drawStadium();
-  poly([P(-9, -15), P(9, -15), P(9, 15), P(-9, 15)], D.surround_color);
+  poly([P(-WALL_X, -WALL_Y), P(WALL_X, -WALL_Y), P(WALL_X, WALL_Y), P(-WALL_X, WALL_Y)], D.surround_color);
   poly([P(-5.485, -11.885), P(5.485, -11.885), P(5.485, 11.885), P(-5.485, 11.885)], D.surface_color);
 
   const L = 11.885, S = 4.115, Dd = 5.485, SV = 6.4;
@@ -458,6 +460,9 @@ function drawCourt() {
 
 // ---------- Stadium ----------
 const VENUE = D.venue || {};
+// How far the walls are from the center of the court: the space players can run into.
+const WALL_X = VENUE.wall_x || 9.2, WALL_Y = VENUE.wall_y || 15;
+const CROWD = VENUE.crowd || null;
 function seeded(n) { const v = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); }
 const CROWD_COLORS = ["#f2f2f2", "#1f2a44", "#c0392b", "#2d6a4f", "#e9c46a", "#264653", "#8d99ae", "#f4a261", "#3a3a3a"];
 const SKIN = ["#e8c9a8", "#c99a74", "#8d5a3b", "#f1d3b8"];
@@ -466,20 +471,20 @@ const crowd = [];
   const tiers = VENUE.scenery === "sea" ? 8 : 13;
   let n = 0;
   for (let k = 0; k < tiers; k++) {
-    const yRow = 16 + k * 0.8, zRow = 1.5 + k * 0.6, half = 13 + k * 0.7;
+    const yRow = WALL_Y + 1 + k * 0.8, zRow = 1.5 + k * 0.6, half = WALL_X + 4 + k * 0.7;
     for (let x = -half; x <= half; x += 0.55) {
       n++;
       if (seeded(n) < 0.12) continue;  // a few empty seats
       crowd.push({ x: x + (seeded(n + 0.5) - 0.5) * 0.2, y: yRow, z: zRow,
-                   shirt: CROWD_COLORS[Math.floor(seeded(n + 0.2) * CROWD_COLORS.length)],
+                   shirt: (CROWD || CROWD_COLORS)[Math.floor(seeded(n + 0.2) * (CROWD || CROWD_COLORS).length)],
                    skin: SKIN[Math.floor(seeded(n + 0.7) * SKIN.length)] });
     }
   }
-  for (const side of [-1, 1]) for (let k = 0; k < 6; k++) for (let y = -14; y <= 15; y += 0.6) {
+  for (const side of [-1, 1]) for (let k = 0; k < 6; k++) for (let y = -WALL_Y + 1; y <= WALL_Y; y += 0.6) {
     n++;
     if (seeded(n) < 0.15) continue;
-    crowd.push({ x: side * (10.5 + k * 0.75), y: y + (seeded(n + 0.4) - 0.5) * 0.2, z: 1.1 + k * 0.55,
-                 shirt: CROWD_COLORS[Math.floor(seeded(n + 0.2) * CROWD_COLORS.length)],
+    crowd.push({ x: side * (WALL_X + 1.3 + k * 0.75), y: y + (seeded(n + 0.4) - 0.5) * 0.2, z: 1.1 + k * 0.55,
+                 shirt: (CROWD || CROWD_COLORS)[Math.floor(seeded(n + 0.2) * (CROWD || CROWD_COLORS).length)],
                  skin: SKIN[Math.floor(seeded(n + 0.7) * SKIN.length)] });
   }
   crowd.sort((a, b) => b.y - a.y);   // far people first
@@ -508,12 +513,12 @@ function drawStadium() {
   const stands = VENUE.stands || ["#5A5F66", "#6B7078"];
   const tiers = VENUE.scenery === "sea" ? 8 : 13;
   for (let k = tiers - 1; k >= 0; k--) {
-    const y0 = 15.6 + k * 0.8, z0 = 1.2 + k * 0.6, half = 13.4 + k * 0.7;
+    const y0 = WALL_Y + k * 0.8, z0 = 1.2 + k * 0.6, half = WALL_X + 4.4 + k * 0.7;
     poly([P(-half, y0, z0), P(half, y0, z0), P(half, y0 + 0.8, z0 + 0.6), P(-half, y0 + 0.8, z0 + 0.6)], stands[k % stands.length]);
   }
   for (const side of [-1, 1]) for (let k = 5; k >= 0; k--) {
-    const x0 = side * (10.2 + k * 0.75), z0 = 0.9 + k * 0.55;
-    poly([P(x0, -16, z0), P(x0, 15.6, z0), P(x0 + side * 0.75, 15.6, z0 + 0.55), P(x0 + side * 0.75, -16, z0 + 0.55)], stands[k % stands.length]);
+    const x0 = side * (WALL_X + k * 0.75), z0 = 0.9 + k * 0.55, y1 = WALL_Y + 0.6;
+    poly([P(x0, -y1 - 1, z0), P(x0, y1, z0), P(x0 + side * 0.75, y1, z0 + 0.55), P(x0 + side * 0.75, -y1 - 1, z0 + 0.55)], stands[k % stands.length]);
   }
   for (const c of crowd) {
     const m = metersToPixels(c.y);
@@ -526,10 +531,13 @@ function drawStadium() {
 
   // Back wall behind the far baseline and low side walls, with the tournament name in plain lettering.
   const wall = VENUE.wall || "#2D4A3A";
-  for (const side of [-1, 1]) poly([P(side * 9.2, -16, 0), P(side * 9.2, 15, 0), P(side * 9.2, 15, 0.9), P(side * 9.2, -16, 0.9)], wall);
-  poly([P(-13, 15, 0), P(13, 15, 0), P(13, 15, 1.2), P(-13, 15, 1.2)], wall);
+  for (const side of [-1, 1]) poly([P(side * WALL_X, -WALL_Y - 1, 0), P(side * WALL_X, WALL_Y, 0), P(side * WALL_X, WALL_Y, 0.9), P(side * WALL_X, -WALL_Y - 1, 0.9)], wall);
+  poly([P(-WALL_X - 4, WALL_Y, 0), P(WALL_X + 4, WALL_Y, 0), P(WALL_X + 4, WALL_Y, 1.2), P(-WALL_X - 4, WALL_Y, 1.2)], wall);
+  // Plain board panels along the walls (the real boards carry sponsors, which we don't draw).
+  for (let x = -WALL_X - 3; x < WALL_X + 3; x += 2.4) line(P(x, WALL_Y, 0.05), P(x, WALL_Y, 1.15), "rgba(0,0,0,0.25)", 1);
+  for (const side of [-1, 1]) for (let y = -WALL_Y; y < WALL_Y; y += 2.4) line(P(side * WALL_X, y, 0.05), P(side * WALL_X, y, 0.85), "rgba(0,0,0,0.25)", 1);
   if (VENUE.wall_text) {
-    const c = P(0, 15, 0.42), m = metersToPixels(15);
+    const c = P(0, WALL_Y, 0.42), m = metersToPixels(WALL_Y);
     ctx.save();
     ctx.translate(c[0], c[1]);
     ctx.scale(m, m);
@@ -543,14 +551,14 @@ function drawStadium() {
 }
 
 // Writing painted flat on the court surface, like MONTE / CARLO beside the net in Monte-Carlo.
-function groundText(lines, cx, cy, height, color) {
+function groundText(lines, cx, cy, height, color, style = "") {
   const c = P(cx, cy, 0);
   const m = metersToPixels(cy);
   const squash = (P(cx, cy - 0.5, 0)[1] - P(cx, cy + 0.5, 0)[1]) / m;
   ctx.save();
   ctx.translate(c[0], c[1]);
   ctx.scale(m, m * squash);
-  ctx.font = `800 ${height}px -apple-system, Helvetica, Arial`;
+  ctx.font = `${style} 900 ${height}px -apple-system, Helvetica, Arial`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = color;
@@ -560,7 +568,9 @@ function groundText(lines, cx, cy, height, color) {
 
 function drawCourtText() {
   for (const item of VENUE.court_text || []) {
-    if (item.where === "beside_net") {
+    if (item.spots) {
+      for (const [x, y] of item.spots) groundText(item.lines, x, y, item.height || 0.75, item.color || "#ffffff", item.style || "");
+    } else if (item.where === "beside_net") {
       for (const side of [-1, 1]) groundText(item.lines, side * 7.5, 0, 0.75, item.color || "#ffffff");
     } else if (item.where === "behind_baseline") {
       for (const end of [-1, 1]) groundText(item.lines, 0, end * 13.6, 0.8, item.color || "#ffffff");
@@ -570,17 +580,18 @@ function drawCourtText() {
 
 // Chair umpire beside the net, and ball kids crouched at the net posts and the back corners.
 function drawOfficials() {
-  const x = -7.9;
-  const chair = "#2b2b2b";
+  const x = (VENUE.umpire_side === "right" ? 1 : -1) * Math.min(7.9, WALL_X - 1.0);
+  const chair = VENUE.chair || "#2b2b2b";
   for (const dy of [-0.35, 0.35]) line(P(x - 0.3, dy, 0), P(x, dy, 1.8), chair, Math.max(1.5, 0.05 * metersToPixels(dy)));
-  poly([P(x - 0.35, -0.45, 1.8), P(x + 0.35, -0.45, 1.8), P(x + 0.35, 0.45, 1.8), P(x - 0.35, 0.45, 1.8)], "#3a3a3a");
+  poly([P(x - 0.35, -0.45, 1.8), P(x + 0.35, -0.45, 1.8), P(x + 0.35, 0.45, 1.8), P(x - 0.35, 0.45, 1.8)], chair);
   const m0 = metersToPixels(0);
   poly([P(x - 0.18, 0, 1.85), P(x + 0.18, 0, 1.85), P(x + 0.16, 0, 2.45), P(x - 0.16, 0, 2.45)], "#1f2a44");
   const head = P(x, 0, 2.6);
   ctx.beginPath(); ctx.arc(head[0], head[1], 0.11 * m0, 0, Math.PI * 2); ctx.fillStyle = "#e8c9a8"; ctx.fill();
 
   const kidShirt = VENUE.ball_kid || "#1f2a44";
-  for (const [kx, ky] of [[-6.8, 1.6], [6.8, -1.6], [-7.4, 13.9], [7.4, 13.9], [-7.4, -13.9], [7.4, -13.9]]) {
+  const kx0 = Math.min(7.4, WALL_X - 1.2), ky0 = WALL_Y - 1.1;
+  for (const [kx, ky] of [[-6.8, 1.6], [6.8, -1.6], [-kx0, ky0], [kx0, ky0], [-kx0, -ky0], [kx0, -ky0]]) {
     const m = metersToPixels(ky);
     poly([P(kx - 0.15, ky, 0.05), P(kx + 0.15, ky, 0.05), P(kx + 0.13, ky, 0.55), P(kx - 0.13, ky, 0.55)], kidShirt);
     const h = P(kx, ky, 0.66);
